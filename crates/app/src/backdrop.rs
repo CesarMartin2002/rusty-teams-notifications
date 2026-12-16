@@ -335,7 +335,7 @@ fn paint_pattern(painter: &mut Painter, pattern: Pattern, ink: Hsla, accent: Hsl
                                     (radius, radius * 0.35, 0.75),
                                     (radius * 0.4, -radius * 0.45, 0.8),
                                 ] {
-                                    painter.circle(x + dx, y + dy, radius * share, ink);
+                                    painter.circle(x + dx, y + dy, radius * share, accent.opacity(0.45));
                                 }
                             }
                         }
