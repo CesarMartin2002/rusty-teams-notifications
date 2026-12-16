@@ -329,6 +329,11 @@ pub trait Remote {
         Err(Error::Unsupported("team pictures"))
     }
 
+    /// A person's photo at its full stored size, for saving it.
+    async fn user_photo_full(&self, _user_id: &str) -> Result<Option<Photo>> {
+        Err(Error::Unsupported("full size profile photos"))
+    }
+
     async fn presences(&self, _user_ids: &[String]) -> Result<Vec<Presence>> {
         Err(Error::Unsupported("presence"))
     }
@@ -1288,6 +1293,10 @@ impl Remote for Graph {
             .into_iter()
             .map(|photo| photo.map_err(Into::into))
             .collect())
+    }
+
+    async fn user_photo_full(&self, user_id: &str) -> Result<Option<Photo>> {
+        Ok(Graph::user_photo_full(self, user_id).await?)
     }
 
     async fn team_photos(&self, team_ids: &[String]) -> Result<Vec<Result<Option<Photo>>>> {

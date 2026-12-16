@@ -2114,6 +2114,11 @@ impl Render for ConversationView {
         let find_overlays =
             self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
         let timeline = self.right_press.clear_on_any_press(div());
+        let chat_id = self
+            .current
+            .as_ref()
+            .map(|current| current.selection.conversation_id().to_owned());
+        let backdrop = crate::backdrop::chat_backdrop(chat_id.as_deref(), cx);
         let content = v_flex()
             .relative()
             .flex_1()
@@ -2131,6 +2136,7 @@ impl Render for ConversationView {
                         this.close_reaction_details(cx);
                         this.resume_older(cx);
                     }))
+                    .children(backdrop)
                     .child(body)
                     .children(typing_line.map(|line| {
                         div()
@@ -2185,7 +2191,7 @@ impl Render for ConversationView {
                     .min_h_0()
                     .w_full()
                     .items_stretch()
-                    .child(content)
+                    .child(chat_switch(content, chat_id.as_deref(), cx))
                     .children(channel_details)
                     .children(find_panel.map(|panel| {
                         div()
@@ -3171,5 +3177,24 @@ mod tests {
             let rows = view.read(cx).rows.borrow();
             assert_eq!(rows.first().unwrap().key(), first_key_newest);
         });
+    }
+}
+
+/// A new chat fades and rises in when the "change chat" animation is on.
+fn chat_switch(content: Div, chat_id: Option<&str>, cx: &App) -> AnyElement {
+    let settings = crate::personalization::current();
+    match chat_id {
+        Some(chat_id) if settings.animate(settings.chat_switch) && !cx.reduce_motion() => content
+            .with_animation(
+                SharedString::from(format!("chat-switch/{chat_id}")),
+                Animation::new(std::time::Duration::from_millis(260)).with_easing(ease_out_quint()),
+                |content, delta| {
+                    content
+                        .top(px(12. * (1. - delta)))
+                        .opacity(0.35 + 0.65 * delta)
+                },
+            )
+            .into_any_element(),
+        _ => content.into_any_element(),
     }
 }

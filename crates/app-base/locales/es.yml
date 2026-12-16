@@ -37,6 +37,7 @@ settings:
   search:
     no_results: No se han encontrado ajustes
   nav:
+    personalization: Personalización
     general: General
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
@@ -210,6 +211,19 @@ settings:
     behavior_never: No traducir nunca
     never_translate: No traducir nunca los mensajes en estos idiomas
   custom_tones:
+    per_group: Tonos por grupo
+    per_group_detail: Para chats de grupo y canales, escriba quien escriba
+    per_group_count: '%{count} grupos con tono propio'
+    group_message: Mensajes del grupo
+    group_call: Llamadas del grupo
+    group_search_placeholder: Buscar un grupo o canal
+    group_members: '%{count} miembros'
+    group_channel: Canal
+    remove_group: Quitar grupo
+    add_group: Añadir grupo
+    add_group_title: Añadir un grupo o canal
+    no_group_found: No se encontró ningún grupo
+    no_groups: Todavía ningún grupo tiene un tono propio.
     caption: Tonos personalizados
     intro: "Elige tu propio archivo de sonido (%{formats}). Se copia en la carpeta de datos de la app y solo se usa en este equipo."
     default_message: Tono de mensaje para todos
@@ -217,7 +231,7 @@ settings:
     teams_message_sound: El sonido de notificación de Teams elegido arriba
     teams_call_sound: El tono de Teams de Configuración > Llamadas
     per_person: Tonos por persona
-    per_person_detail: El tono propio de una persona tiene prioridad sobre el de todos
+    per_person_detail: Solo suena en su chat individual y en sus llamadas directas, no en los grupos
     per_person_count: "%{count} personas con tono propio"
     manage: Gestionar
     hide: Ocultar
@@ -850,3 +864,130 @@ regional:
     pl: Polonia
     se: Suecia
     us: Estados Unidos
+profile_card:
+  download_photo: Descargar foto en alta resolución
+chat_menu:
+  change_background: Cambiar fondo del chat…
+  remove_background: Quitar fondo del chat
+  download_picture: Descargar foto en alta resolución
+personalization:
+  caption:
+    color: COLOR
+    themes: TEMAS
+    background: FONDO DE LOS CHATS
+    style: ESTILO
+    animations: ANIMACIONES
+  color:
+    custom: Personalizado
+    detail: El color de los botones, enlaces y tus mensajes
+    custom_title: Color personalizado
+    custom_detail: 'Elige cualquier color: se ajusta solo para que todo se siga leyendo bien en modo claro y oscuro'
+  looks:
+    title: Tema
+    detail: Colores de fondo, patrón y estilo. Todos funcionan en modo claro y oscuro
+    high_contrast: Con contraste alto se usa el aspecto sencillo para que todo se lea bien.
+    classic: Clásico
+    skype: Skype
+    glass: Cristal
+    rustic: Rústico
+    forest: Bosque
+    ocean: Océano
+    sunset: Atardecer
+    sakura: Sakura
+    nordic: Nórdico
+    synthwave: Synthwave
+    lavender: Lavanda
+    coffee: Café
+    terminal: Terminal
+    paper: Papel
+    midnight: Medianoche
+    honey: Panal
+    blueprint: Plano
+  patterns:
+    title: Patrón de fondo
+    detail: Las formas que se ven detrás de los mensajes
+    from_theme: Del tema (%{pattern})
+    strength: Intensidad del patrón
+    strength_detail: Más suave si te distrae al leer
+    subtle: Sutil
+    normal: Normal
+    strong: Intensa
+    none: Ninguno
+    dots: Puntos
+    grid: Cuadrícula
+    diagonal: Diagonales
+    waves: Olas
+    bubbles: Burbujas
+    leaves: Hojas
+    wood: Madera
+    stars: Estrellas
+    petals: Flores
+    synthwave: Horizonte neón
+    blobs: Manchas de luz
+    rain: Lluvia digital
+    lines: Hoja rayada
+    dunes: Dunas
+    hexagons: Hexágonos
+    snow: Nieve
+    beans: Granos de café
+    clouds: Nubes
+  background:
+    error_format: 'Ese tipo de archivo no es compatible. Usa uno de estos: %{formats}.'
+    error_size: La imagen es demasiado grande (límite %{size} MB).
+    error_picture: El archivo no se pudo leer como imagen.
+    error_folder: La app no tiene carpeta de datos donde guardar la imagen.
+    error_io: 'No se pudo copiar la imagen: %{detail}'
+    change: Cambiar…
+    choose: Elegir imagen…
+    remove: Quitar
+    all_title: Fondo de todos los chats
+    all_detail: Una foto detrás de los mensajes de cualquier chat sin fondo propio
+    dim: Velo sobre la foto
+    dim_detail: Cubre la foto con el color del tema para que los mensajes se lean bien
+    fit: Ajuste de la foto
+    fit_detail: Cómo se coloca la foto en el chat
+    fit_cover: Rellenar
+    fit_contain: Ajustar
+    fit_tile: Mosaico
+    per_chat: Fondos por chat
+    per_chat_detail: Para poner una foto en un chat concreto, abre el menú del chat (⋯) y elige «Cambiar fondo del chat…». Ese fondo tiene prioridad sobre el de todos.
+  style:
+    avatar_shape: Forma de las fotos de perfil
+    avatar_shape_detail: Cómo se recortan las fotos y las iniciales
+    shape_circle: Círculo
+    shape_rounded: Cuadrado redondeado
+    shape_square: Cuadrado
+    bubble_corners: Esquinas de los mensajes
+    bubble_corners_detail: Lo redondeadas que son las burbujas
+    corners_theme: Las del tema
+    corners_square: Rectas
+    corners_soft: Suaves
+    corners_round: Redondeadas
+    corners_pill: Muy redondeadas
+    font: Fuente
+    font_detail: Si la fuente no está instalada se usa la de Rusty Teams
+    font_default: Rusty Teams (Google Sans Flex)
+    font_segoe: Segoe UI (Windows)
+    font_system: La del sistema
+    font_calibri: Calibri
+    font_verdana: Verdana
+    font_georgia: Georgia (con serifa)
+    font_mono: Monoespaciada
+    font_comic: Comic Sans
+  animations:
+    master: Animaciones
+    master_detail: Desactívalas todas de una vez
+    message_entry: Entrada de los mensajes
+    message_entry_detail: Cómo aparecen los mensajes nuevos
+    entry_subtle: Sutil
+    entry_slide: Deslizar desde el lado
+    entry_pop: Rebote
+    entry_none: Sin animación
+    chat_switch: Transición al cambiar de chat
+    chat_switch_detail: El chat aparece con un fundido suave
+    dialog_open: Animar ventanas y tarjetas
+    dialog_open_detail: Configuración y tarjetas de perfil se abren con un fundido
+    hover_lift: Resaltar mensajes al pasar el ratón
+    hover_lift_detail: La burbuja se eleva con una sombra
+    backdrop: Fondo animado
+    backdrop_detail: El patrón del tema se mueve despacio. Gasta algo más de batería

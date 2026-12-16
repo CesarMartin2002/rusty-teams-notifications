@@ -160,6 +160,26 @@ pub struct Avatar {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    /// The picture behind an avatar key at the largest size Teams keeps, for saving it:
+    /// a person's original photo, a team's photo or a group chat's uploaded picture.
+    /// `Ok(None)` when there is none.
+    pub async fn full_avatar(&self, key: &str) -> Result<Option<Photo>> {
+        if let Some(url) = key.strip_prefix(CHAT_PICTURE_PREFIX) {
+            if !chatsvc::is_ams_object_url(url) {
+                return Err(Error::Unsupported(
+                    "a chat picture outside the chat service",
+                ));
+            }
+            let url = chatsvc::ams_full_size_url(url).unwrap_or_else(|| url.to_owned());
+            return self.remote.hosted_content(&url).await.map(Some);
+        }
+        if let Some(team_id) = key.strip_prefix(TEAM_AVATAR_PREFIX) {
+            let mut photos = self.remote.team_photos(&[team_id.to_owned()]).await?;
+            return photos.pop().unwrap_or(Ok(None));
+        }
+        self.remote.user_photo_full(key).await
+    }
+
     pub fn avatar(&self, user_id: &str) -> Option<Avatar> {
         let record = self.store.avatar(user_id).ok().flatten()?;
         Some(Avatar {

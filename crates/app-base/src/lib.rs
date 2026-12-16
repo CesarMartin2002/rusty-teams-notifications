@@ -40,6 +40,7 @@ pub mod native_dumps;
 pub mod notify;
 pub mod open_link;
 pub mod orgs;
+pub mod personalization;
 pub mod presence_link;
 pub mod read_state;
 pub mod recap;

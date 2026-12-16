@@ -29,6 +29,11 @@ const PAIR_INITIALS_RATIO: f32 = 0.42;
 const MEETING_ICON_RATIO: f32 = 0.5;
 const BOT_CORNER_RATIO: f32 = 0.25;
 
+/// The corner radius of a person's avatar: a circle unless another shape is chosen.
+fn shape_radius(size: f32) -> f32 {
+    crate::personalization::current().avatar_shape.radius(size)
+}
+
 fn initials_circle(name: &str, key: &str, size: f32, pending: bool, text_ratio: f32) -> Div {
     let (background, foreground) = if pending {
         (theme::surface_raised(), theme::text_muted())
@@ -44,7 +49,7 @@ fn initials_circle(name: &str, key: &str, size: f32, pending: bool, text_ratio: 
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(shape_radius(size)))
         .bg(background)
         .text_color(foreground)
         .text_size(px((size * text_ratio).round()))
@@ -59,11 +64,11 @@ fn face_circle(directory: &Directory, face: &Face, size: f32, text_ratio: f32) -
         .as_deref()
         .and_then(|user_id| directory.avatar(user_id));
     match state {
-        Some(AvatarState::Ready(photo)) => photo_disc(photo, size, size / 2.),
+        Some(AvatarState::Ready(photo)) => photo_disc(photo, size, shape_radius(size)),
         Some(AvatarState::Icon(image)) => img(ImageSource::Image(image.clone()))
             .size(px(size))
             .flex_none()
-            .rounded_full()
+            .rounded(px(shape_radius(size)))
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         Some(AvatarState::Pending) => {

@@ -13,6 +13,7 @@ use super::google_client_form::GoogleClientForm;
 use super::help::HelpView;
 use super::mcp::McpView;
 use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
+use super::personalization::PersonalizationView;
 use super::rows::ROW_INSET;
 use super::{about, appearance, calendar, calls, chats, general, notifications};
 use crate::agents::AgentsSettings;
@@ -70,6 +71,7 @@ pub struct SettingsDialog {
     section: SettingsSection,
     devices: Option<Entity<DevicesView>>,
     custom_tones: Option<Entity<CustomTonesView>>,
+    personalization: Option<Entity<PersonalizationView>>,
     help: Option<Entity<HelpView>>,
     mcp: Option<Entity<McpView>>,
     agents: Option<Entity<AgentsSettings>>,
@@ -115,6 +117,7 @@ impl SettingsDialog {
             section,
             devices: None,
             custom_tones: None,
+            personalization: None,
             help: None,
             mcp: None,
             agents: None,
@@ -152,6 +155,14 @@ impl SettingsDialog {
             }
         } else {
             self.custom_tones = None;
+        }
+        if section == SettingsSection::Personalization {
+            if self.personalization.is_none() {
+                let app = self.app.clone();
+                self.personalization = Some(cx.new(|cx| PersonalizationView::new(app, window, cx)));
+            }
+        } else {
+            self.personalization = None;
         }
         if section == SettingsSection::Help {
             if self.help.is_none() {
@@ -238,6 +249,10 @@ impl SettingsDialog {
                     .into_any_element()
             }
             SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
+            SettingsSection::Personalization => self
+                .personalization
+                .clone()
+                .map_or_else(|| div().into_any_element(), |view| view.into_any_element()),
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
             SettingsSection::Calls => calls::render(&self.center, cx).into_any_element(),
             SettingsSection::Calendar => calendar::render_view(&self.app, cx).into_any_element(),
@@ -400,7 +415,7 @@ impl Render for SettingsDialog {
                     .occlude()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsDialogEvent::Close))),
             )
-            .child(
+            .child(dialog_open(
                 h_flex()
                     .id("settings-dialog")
                     .debug_selector(|| "settings".into())
@@ -426,8 +441,31 @@ impl Render for SettingsDialog {
                             .child(self.header(metrics, cx))
                             .child(with_top_edge(body, &self.body_scroll, BODY_SCROLL_DIVIDER)),
                     ),
-            )
+                metrics.inset,
+                cx,
+            ))
     }
+}
+
+/// The dialog fades in and settles from a little lower when dialog animations are on.
+fn dialog_open(panel: Stateful<Div>, inset: f32, cx: &App) -> AnyElement {
+    let settings = crate::personalization::current();
+    if !settings.animate(settings.dialog_open) || cx.reduce_motion() {
+        return panel.into_any_element();
+    }
+    panel
+        .with_animation(
+            "settings-dialog-open",
+            Animation::new(std::time::Duration::from_millis(240)).with_easing(ease_out_quint()),
+            move |panel, delta| {
+                let shift = 18. * (1. - delta);
+                panel
+                    .top(px(inset + shift))
+                    .bottom(px(inset - shift))
+                    .opacity(delta)
+            },
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

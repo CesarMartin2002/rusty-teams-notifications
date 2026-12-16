@@ -44,6 +44,19 @@ impl Graph {
         Ok(photos)
     }
 
+    /// The photo as stored in Entra ID, at its full size, for saving: `Ok(None)` without one.
+    pub async fn user_photo_full(&self, user_id: &str) -> Result<Option<Photo>> {
+        let ids = [user_id.to_owned()];
+        let mut photos = self.photo_batch(&ids, urls::user_photo_original).await?;
+        match photos.pop() {
+            Some(Ok(None)) | None => {
+                let mut sized = self.photo_batch(&ids, urls::user_photo).await?;
+                sized.pop().unwrap_or(Ok(None))
+            }
+            Some(photo) => photo,
+        }
+    }
+
     pub async fn team_photos(&self, team_ids: &[String]) -> Result<Vec<Result<Option<Photo>>>> {
         self.photo_batch(team_ids, urls::team_photo).await
     }

@@ -1,6 +1,9 @@
 //! Sound files the user picked for alerts: one for messages and one for calls that apply to
-//! everyone, and the same pair per person. A person's own tone wins over the default; with no
-//! file at all the Teams sounds chosen above play as before. Kept only in the local store.
+//! everyone, the same pair per person and per group (group chat or channel).
+//!
+//! A person's tone plays only for their one-on-one chat and their direct calls; in a group the
+//! group's tone plays, whoever writes. Without either, the tone for everyone; with no file at
+//! all the Teams sounds chosen above play as before. Kept only in the local store.
 
 use std::path::PathBuf;
 
@@ -55,6 +58,36 @@ impl PersonTones {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupTones {
+    /// The group chat's or channel's conversation id.
+    pub conversation_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub message: Option<CustomTone>,
+    #[serde(default)]
+    pub call: Option<CustomTone>,
+}
+
+impl GroupTones {
+    pub fn get(&self, kind: ToneKind) -> Option<&CustomTone> {
+        match kind {
+            ToneKind::Message => self.message.as_ref(),
+            ToneKind::Call => self.call.as_ref(),
+        }
+    }
+}
+
+/// Where an alert comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToneSource<'a> {
+    /// A one-on-one chat or a direct call: the other person's user id.
+    Person(&'a str),
+    /// A group chat, channel or group call: its conversation id.
+    Group(&'a str),
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomTones {
     #[serde(default)]
     pub message: Option<CustomTone>,
@@ -62,6 +95,8 @@ pub struct CustomTones {
     pub call: Option<CustomTone>,
     #[serde(default)]
     pub people: Vec<PersonTones>,
+    #[serde(default)]
+    pub groups: Vec<GroupTones>,
 }
 
 /// Teams ids come as `8:orgid:<guid>` or as the bare guid, in any case.
@@ -94,13 +129,62 @@ impl CustomTones {
         self.people.iter().find(|person| person.user_id == id)
     }
 
-    /// The file to play for `kind` from `user_id`: the person's own, else the default.
-    /// None means the Teams sound.
-    pub fn tone_for(&self, kind: ToneKind, user_id: Option<&str>) -> Option<&CustomTone> {
-        user_id
-            .and_then(|id| self.person(id))
-            .and_then(|person| person.get(kind))
-            .or_else(|| self.default_tone(kind))
+    /// The file to play for `kind` from `source`: the person's or group's own, else the
+    /// default. None means the Teams sound.
+    pub fn tone_for(&self, kind: ToneKind, source: ToneSource<'_>) -> Option<&CustomTone> {
+        let own = match source {
+            ToneSource::Person(user_id) => self.person(user_id).and_then(|person| person.get(kind)),
+            ToneSource::Group(conversation_id) => self
+                .group(conversation_id)
+                .and_then(|group| group.get(kind)),
+            ToneSource::Unknown => None,
+        };
+        own.or_else(|| self.default_tone(kind))
+    }
+
+    pub fn group(&self, conversation_id: &str) -> Option<&GroupTones> {
+        self.groups
+            .iter()
+            .find(|group| group.conversation_id == conversation_id)
+    }
+
+    /// Adds the group with no tone of its own yet; a known group keeps its tones.
+    pub fn add_group(&mut self, conversation_id: &str, name: &str) {
+        if conversation_id.trim().is_empty() || self.group(conversation_id).is_some() {
+            return;
+        }
+        self.groups.push(GroupTones {
+            conversation_id: conversation_id.to_owned(),
+            name: name.trim().to_owned(),
+            message: None,
+            call: None,
+        });
+        self.groups.sort_by_key(|group| group.name.to_lowercase());
+    }
+
+    pub fn set_group_tone(
+        &mut self,
+        conversation_id: &str,
+        name: &str,
+        kind: ToneKind,
+        tone: Option<CustomTone>,
+    ) {
+        self.add_group(conversation_id, name);
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.conversation_id == conversation_id)
+        {
+            match kind {
+                ToneKind::Message => group.message = tone,
+                ToneKind::Call => group.call = tone,
+            }
+        }
+    }
+
+    pub fn remove_group(&mut self, conversation_id: &str) {
+        self.groups
+            .retain(|group| group.conversation_id != conversation_id);
     }
 
     /// Adds the person with no tone of their own yet; a known person keeps theirs.
@@ -179,14 +263,17 @@ mod tests {
     #[test]
     fn a_person_tone_wins_over_the_default_and_the_default_over_teams() {
         let mut tones = CustomTones::default();
-        assert_eq!(tones.tone_for(ToneKind::Message, Some("u1")), None);
+        assert_eq!(
+            tones.tone_for(ToneKind::Message, ToneSource::Person("u1")),
+            None
+        );
         tones.set_default(ToneKind::Message, Some(tone("todos.mp3")));
         assert_eq!(
-            tones.tone_for(ToneKind::Message, Some("u1")),
+            tones.tone_for(ToneKind::Message, ToneSource::Person("u1")),
             Some(&tone("todos.mp3"))
         );
         assert_eq!(
-            tones.tone_for(ToneKind::Message, None),
+            tones.tone_for(ToneKind::Message, ToneSource::Unknown),
             Some(&tone("todos.mp3"))
         );
         tones.set_person_tone(
@@ -196,18 +283,66 @@ mod tests {
             Some(tone("ana.ogg")),
         );
         assert_eq!(
-            tones.tone_for(ToneKind::Message, Some("u1")),
+            tones.tone_for(ToneKind::Message, ToneSource::Person("u1")),
             Some(&tone("ana.ogg"))
         );
         assert_eq!(
-            tones.tone_for(ToneKind::Message, Some("8:orgid:u1")),
+            tones.tone_for(ToneKind::Message, ToneSource::Person("8:orgid:u1")),
             Some(&tone("ana.ogg"))
         );
-        assert_eq!(tones.tone_for(ToneKind::Call, Some("u1")), None);
+        assert_eq!(
+            tones.tone_for(ToneKind::Call, ToneSource::Person("u1")),
+            None
+        );
         tones.set_default(ToneKind::Call, Some(tone("llamada.flac")));
         assert_eq!(
-            tones.tone_for(ToneKind::Call, Some("u1")),
+            tones.tone_for(ToneKind::Call, ToneSource::Person("u1")),
             Some(&tone("llamada.flac"))
+        );
+    }
+
+    #[test]
+    fn a_group_tone_plays_for_the_group_and_never_a_member_tone() {
+        let mut tones = CustomTones::default();
+        tones.set_person_tone("u1", "Ana", ToneKind::Message, Some(tone("ana.mp3")));
+        let group = ToneSource::Group("19:equipo@thread.v2");
+        // Ana writes in a group: her own tone is for her chat only.
+        assert_eq!(tones.tone_for(ToneKind::Message, group), None);
+        tones.set_default(ToneKind::Message, Some(tone("todos.mp3")));
+        assert_eq!(
+            tones.tone_for(ToneKind::Message, group),
+            Some(&tone("todos.mp3"))
+        );
+        tones.set_group_tone(
+            "19:equipo@thread.v2",
+            "Equipo",
+            ToneKind::Message,
+            Some(tone("equipo.ogg")),
+        );
+        assert_eq!(
+            tones.tone_for(ToneKind::Message, group),
+            Some(&tone("equipo.ogg"))
+        );
+        assert_eq!(tones.tone_for(ToneKind::Call, group), None);
+        tones.set_group_tone(
+            "19:equipo@thread.v2",
+            "Equipo",
+            ToneKind::Call,
+            Some(tone("eq.wav")),
+        );
+        assert_eq!(tones.tone_for(ToneKind::Call, group), Some(&tone("eq.wav")));
+        tones.add_group("19:otro@thread.v2", "Alfa");
+        tones.add_group("19:equipo@thread.v2", "Renamed");
+        let names: Vec<&str> = tones
+            .groups
+            .iter()
+            .map(|group| group.name.as_str())
+            .collect();
+        assert_eq!(names, ["Alfa", "Equipo"]);
+        tones.remove_group("19:equipo@thread.v2");
+        assert_eq!(
+            tones.tone_for(ToneKind::Message, group),
+            Some(&tone("todos.mp3"))
         );
     }
 
@@ -237,6 +372,7 @@ mod tests {
         let mut tones = CustomTones::default();
         tones.set_default(ToneKind::Call, Some(tone("llamada.mp3")));
         tones.set_person_tone("u1", "Ana", ToneKind::Message, Some(tone("ana.mp3")));
+        tones.set_group_tone("19:g", "Grupo", ToneKind::Call, Some(tone("g.mp3")));
         let json = serde_json::to_string(&tones).unwrap();
         assert_eq!(serde_json::from_str::<CustomTones>(&json).unwrap(), tones);
         assert_eq!(

@@ -9,10 +9,11 @@ use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
 
-pub const TEAMS_GROUP: [SettingsSection; 8] = [
+pub const TEAMS_GROUP: [SettingsSection; 9] = [
     SettingsSection::General,
     SettingsSection::Notifications,
     SettingsSection::Appearance,
+    SettingsSection::Personalization,
     SettingsSection::Chats,
     SettingsSection::Calls,
     SettingsSection::Calendar,
@@ -82,13 +83,25 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.send_test"),
             tr("settings.custom_tones.caption"),
             tr("settings.custom_tones.per_person"),
+            tr("settings.custom_tones.per_group"),
         ],
         SettingsSection::Appearance => vec![
             tr("settings.appearance.region.title"),
             tr("settings.appearance.clock.title"),
             tr("settings.appearance.first_day.title"),
             tr("settings.appearance.theme"),
+        ],
+        SettingsSection::Personalization => vec![
             tr("settings.appearance.color_scheme"),
+            tr("personalization.color.custom_title"),
+            tr("personalization.looks.title"),
+            tr("personalization.patterns.title"),
+            tr("personalization.background.all_title"),
+            tr("personalization.style.avatar_shape"),
+            tr("personalization.style.bubble_corners"),
+            tr("personalization.style.font"),
+            tr("personalization.animations.master"),
+            tr("personalization.animations.message_entry"),
         ],
         SettingsSection::Chats => vec![
             tr("settings.chats.density"),
@@ -155,6 +168,7 @@ pub fn label(section: SettingsSection) -> String {
         SettingsSection::General => tr("settings.nav.general"),
         SettingsSection::Notifications => tr("settings.nav.notifications"),
         SettingsSection::Appearance => tr("settings.nav.appearance"),
+        SettingsSection::Personalization => tr("settings.nav.personalization"),
         SettingsSection::Chats => tr("settings.nav.chats"),
         SettingsSection::Calls => tr("settings.nav.calls"),
         SettingsSection::Calendar => tr("settings.nav.calendar"),
@@ -172,6 +186,7 @@ fn icon_name(section: SettingsSection) -> IconName {
         SettingsSection::General => IconName::SlidersHorizontal,
         SettingsSection::Notifications => IconName::Bell,
         SettingsSection::Appearance => IconName::Palette,
+        SettingsSection::Personalization => IconName::Sparkles,
         SettingsSection::Chats => IconName::MessageSquare,
         SettingsSection::Calls => IconName::Phone,
         SettingsSection::Calendar => IconName::Calendar,
@@ -197,6 +212,7 @@ fn element_id(section: SettingsSection) -> &'static str {
         SettingsSection::General => "settings-nav-general",
         SettingsSection::Notifications => "settings-nav-notifications",
         SettingsSection::Appearance => "settings-nav-appearance",
+        SettingsSection::Personalization => "settings-nav-personalization",
         SettingsSection::Chats => "settings-nav-chats",
         SettingsSection::Calls => "settings-nav-calls",
         SettingsSection::Calendar => "settings-nav-calendar",
@@ -441,9 +457,18 @@ mod tests {
                 "settings.notifications.hide_in_calls",
                 "settings.notifications.send_test",
             ],
-            SettingsSection::Appearance => &[
-                "settings.appearance.theme",
+            SettingsSection::Appearance => &["settings.appearance.theme"],
+            SettingsSection::Personalization => &[
                 "settings.appearance.color_scheme",
+                "personalization.color.custom_title",
+                "personalization.looks.title",
+                "personalization.patterns.title",
+                "personalization.background.all_title",
+                "personalization.style.avatar_shape",
+                "personalization.style.bubble_corners",
+                "personalization.style.font",
+                "personalization.animations.master",
+                "personalization.animations.message_entry",
             ],
             SettingsSection::Chats => &[
                 "settings.chats.density",
@@ -482,6 +507,10 @@ mod tests {
                 include_str!("notifications.rs"),
             ),
             (SettingsSection::Appearance, include_str!("appearance.rs")),
+            (
+                SettingsSection::Personalization,
+                include_str!("personalization.rs"),
+            ),
             (SettingsSection::Devices, include_str!("devices.rs")),
             (SettingsSection::Calendar, include_str!("calendar.rs")),
             (SettingsSection::CalendarAccounts, calendar_accounts_source),

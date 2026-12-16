@@ -14,6 +14,7 @@ mod help;
 mod mcp;
 mod nav;
 mod notifications;
+pub mod personalization;
 mod regional;
 mod rows;
 

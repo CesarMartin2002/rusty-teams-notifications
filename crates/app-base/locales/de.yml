@@ -47,6 +47,7 @@ settings:
   search:
     no_results: Keine Einstellungen gefunden
   nav:
+    personalization: Personalisierung
     general: Allgemein
     notifications: Benachrichtigungen und Aktivität
     appearance: Darstellung und Barrierefreiheit
@@ -254,6 +255,19 @@ settings:
     behavior_never: Nie übersetzen
     never_translate: Nachrichten in diesen Sprachen nie übersetzen
   custom_tones:
+    per_group: Töne pro Gruppe
+    per_group_detail: Für Gruppenchats und Kanäle, egal wer schreibt
+    per_group_count: '%{count} Gruppen mit eigenem Ton'
+    group_message: Gruppennachrichten
+    group_call: Gruppenanrufe
+    group_search_placeholder: Gruppe oder Kanal suchen
+    group_members: '%{count} Mitglieder'
+    group_channel: Kanal
+    remove_group: Gruppe entfernen
+    add_group: Gruppe hinzufügen
+    add_group_title: Gruppe oder Kanal hinzufügen
+    no_group_found: Keine Gruppe gefunden
+    no_groups: Noch hat keine Gruppe einen eigenen Ton.
     caption: Eigene Töne
     intro: "Wähle eine eigene Audiodatei (%{formats}). Sie wird in den Datenordner der App kopiert und nur auf diesem Computer verwendet."
     default_message: Nachrichtenton für alle
@@ -261,7 +275,7 @@ settings:
     teams_message_sound: Der oben gewählte Teams-Benachrichtigungston
     teams_call_sound: Der Teams-Klingelton aus Einstellungen > Anrufe
     per_person: Töne pro Person
-    per_person_detail: Der eigene Ton einer Person hat Vorrang vor dem Ton für alle
+    per_person_detail: Nur in ihrem Einzelchat und bei direkten Anrufen, nicht in Gruppen
     per_person_count: "%{count} Personen mit eigenem Ton"
     manage: Verwalten
     hide: Ausblenden
@@ -2288,6 +2302,9 @@ channel_dialog:
   private: "Privat: Nur bestimmte Teammitglieder haben Zugriff"
   standard: "Standard: Alle im Team haben Zugriff"
 chat_menu:
+  change_background: Chat-Hintergrund ändern…
+  remove_background: Chat-Hintergrund entfernen
+  download_picture: Bild in voller Grösse herunterladen
   all_new_messages: "Alle neuen Nachrichten"
   desktop_match: "Einstellungen für alle Chats verwenden"
   desktop_off: "Keine Desktopbenachrichtigungen erhalten"
@@ -2405,6 +2422,7 @@ post_card:
   post: "Beitrag"
   post_in_channel: "Im Kanal posten"
 profile_card:
+  download_photo: Bild in voller Grösse herunterladen
   audio_call_with: "Audioanruf mit %{name} starten"
   contact: "Kontakt"
   copy_email: "E-Mail-Adresse kopieren"
@@ -2662,3 +2680,124 @@ errors:
     devtools: "DevTools: %{error}"
     parse: "unerwartete Antwort: %{error}"
     launch: "Start fehlgeschlagen: %{error}"
+personalization:
+  caption:
+    color: FARBE
+    themes: DESIGNS
+    background: CHAT-HINTERGRUND
+    style: STIL
+    animations: ANIMATIONEN
+  color:
+    custom: Eigene
+    detail: Die Farbe von Schaltflächen, Links und deinen Nachrichten
+    custom_title: Eigene Farbe
+    custom_detail: 'Wähle eine beliebige Farbe: Sie wird so angepasst, dass alles im hellen und dunklen Modus lesbar bleibt'
+  looks:
+    title: Design
+    detail: Hintergründe, Muster und Stil. Jedes Design funktioniert hell und dunkel
+    high_contrast: Bei hohem Kontrast bleibt das schlichte Aussehen, damit alles lesbar bleibt.
+    classic: Klassisch
+    skype: Skype
+    glass: Glas
+    rustic: Rustikal
+    forest: Wald
+    ocean: Ozean
+    sunset: Sonnenuntergang
+    sakura: Sakura
+    nordic: Nordisch
+    synthwave: Synthwave
+    lavender: Lavendel
+    coffee: Kaffee
+    terminal: Terminal
+    paper: Papier
+    midnight: Mitternacht
+    honey: Wabe
+    blueprint: Bauplan
+  patterns:
+    title: Hintergrundmuster
+    detail: Die Formen hinter den Nachrichten
+    from_theme: Vom Design (%{pattern})
+    strength: Stärke des Musters
+    strength_detail: Schwächer, wenn es beim Lesen stört
+    subtle: Dezent
+    normal: Normal
+    strong: Stark
+    none: Keines
+    dots: Punkte
+    grid: Raster
+    diagonal: Diagonalen
+    waves: Wellen
+    bubbles: Blasen
+    leaves: Blätter
+    wood: Holz
+    stars: Sterne
+    petals: Blüten
+    synthwave: Neon-Horizont
+    blobs: Lichtflecken
+    rain: Digitaler Regen
+    lines: Liniertes Papier
+    dunes: Dünen
+    hexagons: Sechsecke
+    snow: Schnee
+    beans: Kaffeebohnen
+    clouds: Wolken
+  background:
+    error_format: 'Dieser Dateityp wird nicht unterstützt. Verwende einen dieser: %{formats}.'
+    error_size: Das Bild ist zu gross (Grenze %{size} MB).
+    error_picture: Die Datei konnte nicht als Bild gelesen werden.
+    error_folder: Die App hat keinen Datenordner für das Bild.
+    error_io: 'Das Bild konnte nicht kopiert werden: %{detail}'
+    change: Ändern…
+    choose: Bild wählen…
+    remove: Entfernen
+    all_title: Hintergrund für alle Chats
+    all_detail: Ein Bild hinter den Nachrichten jedes Chats ohne eigenes
+    dim: Schleier über dem Bild
+    dim_detail: Deckt das Bild mit der Designfarbe ab, damit Nachrichten lesbar bleiben
+    fit: Bildanpassung
+    fit_detail: Wie das Bild im Chat platziert wird
+    fit_cover: Füllen
+    fit_contain: Einpassen
+    fit_tile: Kacheln
+    per_chat: Hintergründe pro Chat
+    per_chat_detail: Für ein Bild in einem Chat öffne das Chatmenü (⋯) und wähle „Chat-Hintergrund ändern…“. Es hat Vorrang vor dem für alle Chats.
+  style:
+    avatar_shape: Form der Profilbilder
+    avatar_shape_detail: Wie Bilder und Initialen zugeschnitten werden
+    shape_circle: Kreis
+    shape_rounded: Abgerundetes Quadrat
+    shape_square: Quadrat
+    bubble_corners: Ecken der Nachrichten
+    bubble_corners_detail: Wie rund die Blasen sind
+    corners_theme: Die des Designs
+    corners_square: Gerade
+    corners_soft: Weich
+    corners_round: Rund
+    corners_pill: Sehr rund
+    font: Schriftart
+    font_detail: Ist die Schrift nicht installiert, wird die von Rusty Teams verwendet
+    font_default: Rusty Teams (Google Sans Flex)
+    font_segoe: Segoe UI (Windows)
+    font_system: Systemschrift
+    font_calibri: Calibri
+    font_verdana: Verdana
+    font_georgia: Georgia (Serifen)
+    font_mono: Nichtproportional
+    font_comic: Comic Sans
+  animations:
+    master: Animationen
+    master_detail: Alle auf einmal ausschalten
+    message_entry: Erscheinen der Nachrichten
+    message_entry_detail: Wie neue Nachrichten erscheinen
+    entry_subtle: Dezent
+    entry_slide: Von der Seite gleiten
+    entry_pop: Federnd
+    entry_none: Keine Animation
+    chat_switch: Übergang beim Chatwechsel
+    chat_switch_detail: Der Chat wird sanft eingeblendet
+    dialog_open: Fenster und Karten animieren
+    dialog_open_detail: Einstellungen und Profilkarten öffnen sich mit Überblendung
+    hover_lift: Nachrichten beim Darüberfahren anheben
+    hover_lift_detail: Die Blase hebt sich mit einem Schatten
+    backdrop: Animierter Hintergrund
+    backdrop_detail: Das Muster des Designs bewegt sich langsam. Braucht etwas mehr Akku

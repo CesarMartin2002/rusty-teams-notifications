@@ -249,26 +249,46 @@ impl ProfileCard {
                     )))
             });
         let loading = profile.is_none() && !failed;
-        h_flex().gap(px(12.)).items_center().child(photo).child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(self.text("name", 1, name)),
-                )
-                .when(!subline.is_empty(), |column| {
-                    column.child(muted_line(self.text("status", 2, subline)))
-                })
-                .children(work_location)
-                .child(details)
-                .when(loading, |column| column.child(skeleton(0.6))),
+        let (download_app, download_key, download_name) =
+            (self.app.clone(), self.user_id.clone(), name.clone());
+        let download = icon_action(
+            "profile-download-photo",
+            IconName::Download,
+            tr("profile_card.download_photo"),
         )
+        .on_click(move |_, _, cx| {
+            super::photo_download::download_photo(
+                download_app.clone(),
+                download_key.clone(),
+                download_name.clone(),
+                cx,
+            )
+        });
+        h_flex()
+            .gap(px(12.))
+            .items_center()
+            .child(photo)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(self.text("name", 1, name)),
+                    )
+                    .when(!subline.is_empty(), |column| {
+                        column.child(muted_line(self.text("status", 2, subline)))
+                    })
+                    .children(work_location)
+                    .child(details)
+                    .when(loading, |column| column.child(skeleton(0.6))),
+            )
+            .child(download)
     }
 
     fn status_box(&self, status: &StatusBox) -> AnyElement {
@@ -867,11 +887,25 @@ impl Render for ProfileCard {
                         .position(self.anchor + offset)
                         .anchor(Anchor::TopLeft)
                         .snap_to_window_with_margin(px(CARD_MARGIN))
-                        .child(card),
+                        .child(card_open(div().child(card), cx)),
                 )
                 .with_priority(2),
             )
     }
+}
+
+/// The card fades in and drops into place when dialog animations are on.
+fn card_open(card: Div, cx: &App) -> AnyElement {
+    let settings = crate::personalization::current();
+    if !settings.animate(settings.dialog_open) || cx.reduce_motion() {
+        return card.into_any_element();
+    }
+    card.with_animation(
+        "profile-card-open",
+        Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),
+        |card, delta| card.mt(px(-8. * (1. - delta))).opacity(delta),
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]

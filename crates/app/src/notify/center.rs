@@ -10,7 +10,7 @@ use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::badge::{Badge, badge_for};
-use super::custom_tones::{self, CustomTones, ToneKind};
+use super::custom_tones::{self, CustomTones, ToneKind, ToneSource};
 #[cfg(target_os = "linux")]
 use super::desktop_payload::{
     self, DesktopKey, DesktopPayload, MeetingLabels, MessageLabels, RingLabels, action,
@@ -75,6 +75,21 @@ const AGENT_BODY_LINES: usize = 2;
 /// A picked message tone stops after this, so a whole song does not play for every message.
 const CUSTOM_MESSAGE_TONE_LIMIT: Duration = Duration::from_secs(10);
 const CUSTOM_TONE_PREVIEW: Duration = Duration::from_secs(15);
+
+/// A person's tone is for their one-on-one chat only; group chats and channels use the group's.
+fn message_tone_source<'a>(
+    kind: &ChatKind,
+    conversation_id: &'a str,
+    sender_id: Option<&'a str>,
+) -> ToneSource<'a> {
+    match (kind, sender_id) {
+        (ChatKind::Direct, Some(sender)) => ToneSource::Person(sender),
+        (ChatKind::Direct, None) => ToneSource::Unknown,
+        (ChatKind::Group { .. } | ChatKind::Channel { .. }, _) => {
+            ToneSource::Group(conversation_id)
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum CallToast {
@@ -561,10 +576,10 @@ impl NotificationCenter {
         self.preview = None;
     }
 
-    /// `sender` picks that person's own tone when they have one.
-    fn play_notification_sound(&mut self, sender: Option<&str>, cx: &App) {
+    /// `source` picks the person's or group's own tone when they have one.
+    fn play_notification_sound(&mut self, source: ToneSource<'_>, cx: &App) {
         let file_name = self.settings.sounds.notification_sound_type.file_name();
-        if let Some(tone) = self.custom_tones.tone_for(ToneKind::Message, sender) {
+        if let Some(tone) = self.custom_tones.tone_for(ToneKind::Message, source) {
             self.message_tone = Some(sound_cache::start_file(
                 tone.file.clone(),
                 false,
@@ -805,7 +820,14 @@ impl NotificationCenter {
             if decision.urgent_sound {
                 self.play_urgent_sound(cx);
             } else {
-                self.play_notification_sound(incoming.sender_id.as_deref(), cx);
+                self.play_notification_sound(
+                    message_tone_source(
+                        &incoming.kind,
+                        &incoming.conversation_id,
+                        incoming.sender_id.as_deref(),
+                    ),
+                    cx,
+                );
             }
         }
         if let Some(user_id) = incoming.sender_id.clone() {
@@ -836,7 +858,7 @@ impl NotificationCenter {
                 .to_string();
         }
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
-            self.play_notification_sound(None, cx);
+            self.play_notification_sound(ToneSource::Unknown, cx);
         }
         self.sync_windows(cx);
     }
@@ -929,7 +951,7 @@ impl NotificationCenter {
                 .to_string();
         }
         if decision.sound && !self.app.read(cx).mode.demo {
-            self.play_notification_sound(None, cx);
+            self.play_notification_sound(ToneSource::Unknown, cx);
         }
         self.sync_windows(cx);
     }
@@ -1017,7 +1039,7 @@ impl NotificationCenter {
                 .to_string();
         }
         if decision.sound && !self.demo_mode {
-            self.play_notification_sound(None, cx);
+            self.play_notification_sound(ToneSource::Unknown, cx);
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -1338,17 +1360,21 @@ impl NotificationCenter {
             return;
         };
         // During a call the short call-waiting beep stays: a song over the call would be too much.
-        let caller = self
-            .home
-            .read(cx)
-            .rings
-            .ringing()
-            .next()
-            .and_then(|entry| entry.caller_user_id());
+        let ring = self.home.read(cx).rings.ringing().next().map(|entry| {
+            (
+                entry.ring.is_group,
+                entry.ring.thread_id.clone(),
+                entry.caller_user_id(),
+            )
+        });
         let custom = (!native_call)
             .then(|| {
-                self.custom_tones
-                    .tone_for(ToneKind::Call, caller.as_deref())
+                let source = match &ring {
+                    Some((true, Some(thread_id), _)) => ToneSource::Group(thread_id),
+                    Some((false, _, Some(caller))) => ToneSource::Person(caller),
+                    _ => ToneSource::Unknown,
+                };
+                self.custom_tones.tone_for(ToneKind::Call, source)
             })
             .flatten();
         self.ring_tone = Some(match custom {
@@ -3008,5 +3034,34 @@ mod tests {
             let long = "Cristina: ok, thanks for the info! I think not now ".repeat(3);
             assert!(preview_lines(&long, cx) >= 2);
         });
+    }
+}
+
+#[cfg(test)]
+mod tone_source_tests {
+    use super::{ChatKind, ToneSource, message_tone_source};
+
+    #[test]
+    fn a_person_tone_is_only_for_their_own_chat() {
+        assert_eq!(
+            message_tone_source(&ChatKind::Direct, "19:a_b@unq.gbl.spaces", Some("u1")),
+            ToneSource::Person("u1")
+        );
+        assert_eq!(
+            message_tone_source(
+                &ChatKind::Group { member_count: 4 },
+                "19:g@thread.v2",
+                Some("u1")
+            ),
+            ToneSource::Group("19:g@thread.v2")
+        );
+        let channel = ChatKind::Channel {
+            team: "T".into(),
+            channel: "General".into(),
+        };
+        assert_eq!(
+            message_tone_source(&channel, "19:c@thread.tacv2", Some("u1")),
+            ToneSource::Group("19:c@thread.tacv2")
+        );
     }
 }

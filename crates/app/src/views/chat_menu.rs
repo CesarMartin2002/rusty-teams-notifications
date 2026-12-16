@@ -192,6 +192,7 @@ pub(crate) fn chat_menu(
             }),
         );
     }
+    popup = personal_items(popup, context, target, cx);
     let (link_state, link_id) = (context.state.clone(), target.id.clone());
     popup = popup
         .item(
@@ -233,6 +234,72 @@ pub(crate) fn chat_menu(
             .on_click(move |_, window, cx| {
                 confirm_leave(&leave_state, &leave_id, &title, member_count, window, cx);
             }),
+        );
+    }
+    popup
+}
+
+/// Chat background and the chat's picture at full size.
+fn personal_items(
+    popup: PopupMenu,
+    context: &MenuContext,
+    target: &ChatMenuTarget,
+    cx: &App,
+) -> PopupMenu {
+    use crate::settings::personalization::{
+        BackgroundTarget, clear_chat_background, has_chat_background, pick_background,
+    };
+    let (state, chat_id, title) = (
+        context.state.clone(),
+        target.id.clone(),
+        target.title.clone(),
+    );
+    let mut popup = popup.item(
+        PopupMenuItem::new(tr("chat_menu.change_background"))
+            .icon(menu_icon(IconName::Image))
+            .on_click(move |_, _, cx| {
+                pick_background(
+                    state.clone(),
+                    BackgroundTarget::Chat {
+                        chat_id: chat_id.clone(),
+                        name: title.clone(),
+                    },
+                    cx,
+                )
+            }),
+    );
+    if has_chat_background(&target.id) {
+        let (state, chat_id) = (context.state.clone(), target.id.clone());
+        popup = popup.item(
+            PopupMenuItem::new(tr("chat_menu.remove_background"))
+                .icon(menu_icon(IconName::X))
+                .on_click(move |_, _, cx| clear_chat_background(&state, &chat_id, cx)),
+        );
+    }
+    let photo_key = {
+        let app = context.state.read(cx);
+        let chat = app.sidebar.chats.iter().find(|chat| chat.id == target.id);
+        if target.is_group {
+            chat.and_then(|chat| chat.picture_url.as_deref())
+                .map(teams_core::chat_picture_key)
+        } else {
+            app.one_on_one_partner(&target.id)
+                .map(|partner| partner.user_id)
+        }
+    };
+    if let Some(key) = photo_key {
+        let (state, name) = (context.state.clone(), target.title.clone());
+        popup = popup.item(
+            PopupMenuItem::new(tr("chat_menu.download_picture"))
+                .icon(menu_icon(IconName::Download))
+                .on_click(move |_, _, cx| {
+                    super::photo_download::download_photo(
+                        state.clone(),
+                        key.clone(),
+                        name.clone(),
+                        cx,
+                    )
+                }),
         );
     }
     popup

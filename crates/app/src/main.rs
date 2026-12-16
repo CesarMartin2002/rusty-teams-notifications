@@ -10,6 +10,7 @@ mod agent_direct;
 pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod backdrop;
 pub mod call;
 mod i18n;
 mod inline_video;

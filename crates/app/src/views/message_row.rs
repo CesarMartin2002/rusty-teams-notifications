@@ -368,6 +368,32 @@ fn bubble_max_width(
     px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
 }
 
+/// The bubble corners with the radius chosen in Settings > Personalization (or the theme's).
+fn personal_corners(corners: Corners) -> Corners {
+    let Some(radius) = crate::personalization::current().bubble_corners.radius() else {
+        return corners;
+    };
+    // Outer corners take the radius; the joined corners of a series stay tighter.
+    let map = |value: f32| {
+        if value >= 10. {
+            radius
+        } else {
+            value.min(radius)
+        }
+    };
+    Corners {
+        top_left: map(corners.top_left),
+        top_right: map(corners.top_right),
+        bottom_right: map(corners.bottom_right),
+        bottom_left: map(corners.bottom_left),
+    }
+}
+
+fn hover_lift_enabled() -> bool {
+    let settings = crate::personalization::current();
+    settings.animate(settings.hover_lift)
+}
+
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
     if compact {
         timeline_width
@@ -384,7 +410,7 @@ fn bubble(
     extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
-    let corners = bubble_corners(own, row.series);
+    let corners = personal_corners(bubble_corners(own, row.series));
     let jumbo = row.jumbo.as_deref().filter(|_| {
         !row.deleted && matches!(row.delivery, Delivery::Delivered | Delivery::Sending)
     });
@@ -426,6 +452,10 @@ fn bubble(
                 theme::bubble_other()
             })
         })
+        .when(
+            !scheduled && jumbo.is_none() && hover_lift_enabled(),
+            |bubble| bubble.hover(|bubble| bubble.shadow(theme::flyout_shadow())),
+        )
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
         })
@@ -740,7 +770,7 @@ fn receipt_fade_in(message_key: &str, check: Div) -> AnimationElement<Div> {
 }
 
 pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
-    let corners = bubble_corners(skeleton.own, Default::default());
+    let corners = personal_corners(bubble_corners(skeleton.own, Default::default()));
     let height = 14. + SKELETON_LINE_HEIGHT * f32::from(skeleton.lines);
     let shape = div()
         .w(relative(skeleton.width_ratio))
@@ -1065,7 +1095,11 @@ pub fn render_message_row(
     } else {
         others_row(row, index, directory, bot.as_ref(), delivery, extras, cx)
     };
-    let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
+    let entry = {
+        let settings = crate::personalization::current();
+        settings.animations && settings.message_entry != crate::personalization::EntryStyle::None
+    };
+    let body = match appear_kind.filter(|_| entry && !cx.reduce_motion()) {
         Some(kind) => appear(body, &row.key, kind).into_any_element(),
         None => body.into_any_element(),
     };

@@ -46,19 +46,6 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             })
         })
         .collect();
-    let scheme_tiles = theme::SCHEMES.into_iter().map(|scheme| {
-        let app = app.clone();
-        tile(
-            SharedString::from(format!("settings-color-scheme-{}", scheme.id)),
-            scheme.name,
-            scheme.id == current.color_scheme.id,
-            scheme_preview(scheme.palette(theme::shade())),
-        )
-        .on_click(move |_, _, cx| {
-            let store = app.read(cx).store.clone();
-            active_appearance::set_color_scheme(scheme, &store, cx);
-        })
-    });
     let theme_choices = ThemeChoice::ALL
         .into_iter()
         .map(|choice| {
@@ -97,14 +84,9 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 theme_choices,
             ),
         ))
-        .child(choice_group(
-            tr("settings.appearance.color_scheme"),
-            tr("settings.appearance.color_scheme_detail"),
-            scheme_tiles,
-        ))
 }
 
-fn choice_group(
+pub(super) fn choice_group(
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     tiles: impl Iterator<Item = Stateful<Div>>,
@@ -124,7 +106,12 @@ fn choice_group(
         )
 }
 
-fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> Stateful<Div> {
+pub(super) fn tile(
+    id: SharedString,
+    label: impl Into<SharedString>,
+    selected: bool,
+    preview: Div,
+) -> Stateful<Div> {
     v_flex()
         .id(id)
         .w(px(TILE_WIDTH))
@@ -148,13 +135,13 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
                         .text_size(px(14.))
                         .line_height(px(20.))
                         .text_color(theme::text())
-                        .child(label),
+                        .child(label.into()),
                 )
                 .child(radio(selected)),
         )
 }
 
-fn preview_frame(background: Hsla) -> Div {
+pub(super) fn preview_frame(background: Hsla) -> Div {
     div()
         .w_full()
         .h(px(PREVIEW_HEIGHT))
@@ -163,7 +150,7 @@ fn preview_frame(background: Hsla) -> Div {
         .bg(background)
 }
 
-fn scheme_preview(palette: &Palette) -> Div {
+pub(super) fn scheme_preview(palette: &Palette) -> Div {
     let fill = |hex: u32| theme::color(hex);
     let bubble = |hex: u32, width: f32| div().w(px(width)).h(px(12.)).rounded(px(6.)).bg(fill(hex));
     preview_frame(fill(palette.background)).child(

@@ -47,6 +47,7 @@ settings:
   search:
     no_results: No settings found
   nav:
+    personalization: Personalization
     general: General
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -254,6 +255,19 @@ settings:
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
   custom_tones:
+    per_group: Tones per group
+    per_group_detail: For group chats and channels, whoever writes
+    per_group_count: '%{count} groups with their own tone'
+    group_message: Group messages
+    group_call: Group calls
+    group_search_placeholder: Search for a group or channel
+    group_members: '%{count} members'
+    group_channel: Channel
+    remove_group: Remove group
+    add_group: Add group
+    add_group_title: Add a group or channel
+    no_group_found: No group found
+    no_groups: No group has a tone of its own yet.
     caption: Custom tones
     intro: "Pick your own sound file (%{formats}). It is copied into the app's data folder and only used on this computer."
     default_message: Message tone for everyone
@@ -261,7 +275,7 @@ settings:
     teams_message_sound: The Teams notification sound chosen above
     teams_call_sound: The Teams ringtone from Settings > Calls
     per_person: Tones per person
-    per_person_detail: A person's own tone wins over the tone for everyone
+    per_person_detail: Plays only in their one-on-one chat and direct calls, not in groups
     per_person_count: "%{count} people with their own tone"
     manage: Manage
     hide: Hide
@@ -2288,6 +2302,9 @@ channel_dialog:
   private: "Private: Specific teammates have access"
   standard: "Standard: Everyone on the team has access"
 chat_menu:
+  change_background: Change chat background…
+  remove_background: Remove chat background
+  download_picture: Download full-size picture
   all_new_messages: "All new messages"
   desktop_match: "Match settings used for all chats"
   desktop_off: "Don't get desktop notifications"
@@ -2405,6 +2422,7 @@ post_card:
   post: "Post"
   post_in_channel: "Post in channel"
 profile_card:
+  download_photo: Download full-size picture
   audio_call_with: "Start an audio call with %{name}"
   contact: "Contact"
   copy_email: "Copy email"
@@ -2662,3 +2680,124 @@ errors:
     devtools: "devtools: %{error}"
     parse: "unexpected response: %{error}"
     launch: "launch failed: %{error}"
+personalization:
+  caption:
+    color: COLOR
+    themes: THEMES
+    background: CHAT BACKGROUND
+    style: STYLE
+    animations: ANIMATIONS
+  color:
+    custom: Custom
+    detail: The color of buttons, links and your messages
+    custom_title: Custom color
+    custom_detail: 'Pick any color: it is adjusted so everything stays readable in light and dark mode'
+  looks:
+    title: Theme
+    detail: Grounds, pattern and style. Every theme works in light and dark mode
+    high_contrast: High contrast keeps the plain look so everything stays readable.
+    classic: Classic
+    skype: Skype
+    glass: Glass
+    rustic: Rustic
+    forest: Forest
+    ocean: Ocean
+    sunset: Sunset
+    sakura: Sakura
+    nordic: Nordic
+    synthwave: Synthwave
+    lavender: Lavender
+    coffee: Coffee
+    terminal: Terminal
+    paper: Paper
+    midnight: Midnight
+    honey: Honeycomb
+    blueprint: Blueprint
+  patterns:
+    title: Background pattern
+    detail: The shapes behind the messages
+    from_theme: From the theme (%{pattern})
+    strength: Pattern strength
+    strength_detail: Softer if it gets in the way of reading
+    subtle: Subtle
+    normal: Normal
+    strong: Strong
+    none: None
+    dots: Dots
+    grid: Grid
+    diagonal: Diagonals
+    waves: Waves
+    bubbles: Bubbles
+    leaves: Leaves
+    wood: Wood
+    stars: Stars
+    petals: Flowers
+    synthwave: Neon horizon
+    blobs: Light blobs
+    rain: Digital rain
+    lines: Ruled paper
+    dunes: Dunes
+    hexagons: Hexagons
+    snow: Snow
+    beans: Coffee beans
+    clouds: Clouds
+  background:
+    error_format: 'That file type is not supported. Use one of: %{formats}.'
+    error_size: The picture is too big (limit %{size} MB).
+    error_picture: The file could not be read as a picture.
+    error_folder: The app has no data folder to keep the picture in.
+    error_io: 'The picture could not be copied: %{detail}'
+    change: Change…
+    choose: Choose picture…
+    remove: Remove
+    all_title: Background for every chat
+    all_detail: A picture behind the messages of every chat without its own
+    dim: Veil over the picture
+    dim_detail: Covers the picture with the theme color so messages stay readable
+    fit: Picture fit
+    fit_detail: How the picture is placed in the chat
+    fit_cover: Fill
+    fit_contain: Fit
+    fit_tile: Tile
+    per_chat: Backgrounds per chat
+    per_chat_detail: To put a picture in one chat, open the chat menu (⋯) and choose “Change chat background…”. It wins over the one for every chat.
+  style:
+    avatar_shape: Profile picture shape
+    avatar_shape_detail: How pictures and initials are cut
+    shape_circle: Circle
+    shape_rounded: Rounded square
+    shape_square: Square
+    bubble_corners: Message corners
+    bubble_corners_detail: How round the bubbles are
+    corners_theme: The theme's
+    corners_square: Straight
+    corners_soft: Soft
+    corners_round: Round
+    corners_pill: Very round
+    font: Font
+    font_detail: When the font is not installed the Rusty Teams font is used
+    font_default: Rusty Teams (Google Sans Flex)
+    font_segoe: Segoe UI (Windows)
+    font_system: The system font
+    font_calibri: Calibri
+    font_verdana: Verdana
+    font_georgia: Georgia (serif)
+    font_mono: Monospace
+    font_comic: Comic Sans
+  animations:
+    master: Animations
+    master_detail: Turn them all off at once
+    message_entry: Message entrance
+    message_entry_detail: How new messages appear
+    entry_subtle: Subtle
+    entry_slide: Slide in from the side
+    entry_pop: Bounce
+    entry_none: No animation
+    chat_switch: Transition when changing chat
+    chat_switch_detail: The chat fades in softly
+    dialog_open: Animate windows and cards
+    dialog_open_detail: Settings and profile cards open with a fade
+    hover_lift: Lift messages on hover
+    hover_lift_detail: The bubble rises with a shadow
+    backdrop: Animated background
+    backdrop_detail: The theme pattern moves slowly. Uses a little more battery

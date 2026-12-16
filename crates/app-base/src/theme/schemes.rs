@@ -1,5 +1,9 @@
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+
+use super::derive::{self, CLASSIC, LOOKS, Look};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shade {
@@ -33,7 +37,7 @@ impl Shade {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
     pub shade: Shade,
     pub background: u32,
@@ -414,14 +418,34 @@ pub const HIGH_CONTRAST: Palette = Palette {
     ..DARK_BASE
 };
 
-pub const SCHEMES: [&ColorScheme; 2] = [&RUSTY_TEAMS, &TEAMS];
+/// The user's own accent over the Rusty Teams grounds; the palettes here are placeholders,
+/// the active one is built from `set_custom_accent`.
+pub const CUSTOM: ColorScheme = ColorScheme {
+    id: "custom",
+    name: "Custom",
+    dark: RUSTY_TEAMS.dark,
+    light: RUSTY_TEAMS.light,
+};
+
+pub const DEFAULT_CUSTOM_ACCENT: u32 = 0x7c5cff;
+
+pub const SCHEMES: [&ColorScheme; 3] = [&RUSTY_TEAMS, &TEAMS, &CUSTOM];
 
 static ACTIVE_SCHEME: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_SHADE: AtomicU8 = AtomicU8::new(0);
 
+static ACTIVE_LOOK: AtomicUsize = AtomicUsize::new(0);
+static CUSTOM_ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_CUSTOM_ACCENT);
+/// The palette of the process-wide choices, built once per change.
+static RESOLVED: AtomicPtr<Palette> = AtomicPtr::new(std::ptr::null_mut());
+type PaletteKey = (usize, u8, usize, u32);
+static BUILT: Mutex<Option<HashMap<PaletteKey, &'static Palette>>> = Mutex::new(None);
+
 thread_local! {
     static THREAD_SCHEME: Cell<Option<usize>> = const { Cell::new(None) };
     static THREAD_SHADE: Cell<Option<Shade>> = const { Cell::new(None) };
+    static THREAD_LOOK: Cell<Option<usize>> = const { Cell::new(None) };
+    static THREAD_ACCENT: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 pub fn default_scheme() -> &'static ColorScheme {
@@ -452,16 +476,127 @@ pub fn active_shade() -> Shade {
         .unwrap_or_else(|| Shade::from_index(ACTIVE_SHADE.load(Ordering::Relaxed)))
 }
 
+fn look_position(id: &str) -> usize {
+    LOOKS.iter().position(|look| look.id == id).unwrap_or(0)
+}
+
+fn active_look_index() -> usize {
+    THREAD_LOOK
+        .with(Cell::get)
+        .unwrap_or_else(|| ACTIVE_LOOK.load(Ordering::Relaxed))
+        .min(LOOKS.len() - 1)
+}
+
+/// The chosen look (theme). Contrast alto keeps the plain look.
+pub fn active_look() -> &'static Look {
+    if active_shade() == Shade::HighContrast {
+        return &CLASSIC;
+    }
+    &LOOKS[active_look_index()]
+}
+
+pub fn custom_accent() -> u32 {
+    THREAD_ACCENT
+        .with(Cell::get)
+        .unwrap_or_else(|| CUSTOM_ACCENT.load(Ordering::Relaxed))
+}
+
+fn overridden() -> bool {
+    THREAD_SCHEME.with(Cell::get).is_some()
+        || THREAD_SHADE.with(Cell::get).is_some()
+        || THREAD_LOOK.with(Cell::get).is_some()
+        || THREAD_ACCENT.with(Cell::get).is_some()
+}
+
+/// The palette for a scheme, shade and look: the hand-made one when nothing changes it.
+pub fn resolve(scheme: &ColorScheme, shade: Shade, look: &Look, accent: u32) -> &'static Palette {
+    let scheme_index = position(scheme.id);
+    let scheme = SCHEMES[scheme_index];
+    if shade == Shade::HighContrast {
+        return &HIGH_CONTRAST;
+    }
+    let custom = scheme.id == CUSTOM.id;
+    if !custom && look.hue.is_none() {
+        return scheme.palette(shade);
+    }
+    let key = (
+        scheme_index,
+        shade.index(),
+        look_position(look.id),
+        if custom { accent } else { 0 },
+    );
+    let mut built = BUILT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let built = built.get_or_insert_with(HashMap::new);
+    if let Some(palette) = built.get(&key) {
+        return palette;
+    }
+    let base = if custom {
+        RUSTY_TEAMS.palette(shade)
+    } else {
+        scheme.palette(shade)
+    };
+    let palette: &'static Palette = Box::leak(Box::new(derive::build(
+        base,
+        look,
+        shade,
+        custom.then_some(accent),
+    )));
+    built.insert(key, palette);
+    palette
+}
+
 pub fn active_palette() -> &'static Palette {
-    active_scheme().palette(active_shade())
+    if !overridden() {
+        let pointer = RESOLVED.load(Ordering::Acquire);
+        if !pointer.is_null() {
+            // Only ever set from a leaked or static palette, never freed.
+            return unsafe { &*pointer };
+        }
+    }
+    let palette = resolve(
+        active_scheme(),
+        active_shade(),
+        &LOOKS[active_look_index()],
+        custom_accent(),
+    );
+    if !overridden() {
+        RESOLVED.store(std::ptr::from_ref(palette).cast_mut(), Ordering::Release);
+    }
+    palette
+}
+
+fn invalidate() {
+    RESOLVED.store(std::ptr::null_mut(), Ordering::Release);
 }
 
 pub fn set_active_scheme(id: &str) {
     ACTIVE_SCHEME.store(position(id), Ordering::Relaxed);
+    invalidate();
 }
 
 pub fn set_active_shade(shade: Shade) {
     ACTIVE_SHADE.store(shade.index(), Ordering::Relaxed);
+    invalidate();
+}
+
+pub fn set_active_look(id: &str) {
+    ACTIVE_LOOK.store(look_position(id), Ordering::Relaxed);
+    invalidate();
+}
+
+pub fn set_custom_accent(accent: u32) {
+    CUSTOM_ACCENT.store(accent & 0xffffff, Ordering::Relaxed);
+    invalidate();
+}
+
+pub fn set_thread_look(id: Option<&str>) {
+    THREAD_LOOK.with(|cell| cell.set(id.map(look_position)));
+}
+
+pub fn set_thread_accent(accent: Option<u32>) {
+    THREAD_ACCENT.with(|cell| cell.set(accent));
 }
 
 pub fn set_thread_scheme(id: Option<&str>) {
@@ -627,6 +762,94 @@ mod tests {
                 palette.shade
             );
         }
+    }
+
+    fn built_palettes() -> Vec<(String, &'static Palette)> {
+        let accents = [
+            0x7c5cff, 0xffeb3b, 0x00ff00, 0x0000ff, 0xff0000, 0x101010, 0xfafafa, 0x00aff0,
+        ];
+        let mut out = Vec::new();
+        for shade in [Shade::Dark, Shade::Light] {
+            for look in LOOKS.iter() {
+                for scheme in SCHEMES {
+                    for accent in accents {
+                        out.push((
+                            format!("{} {} {:?} #{accent:06x}", scheme.id, look.id, shade),
+                            resolve(scheme, shade, look, accent),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_look_and_custom_color_stays_readable() {
+        for (name, palette) in built_palettes() {
+            let grounds = [
+                palette.background,
+                palette.surface,
+                palette.reply_surface,
+                palette.row_hover,
+                palette.surface_raised,
+                palette.popup,
+                palette.bubble_other,
+                palette.bubble_own,
+            ];
+            for (field, text, minimum) in [
+                ("foreground", palette.foreground, 4.5),
+                ("text_soft", palette.text_soft, 4.5),
+                ("text_muted", palette.text_muted, 3.),
+                ("text_faint", palette.text_faint, 2.5),
+                ("accent_text", palette.accent_text, 3.),
+            ] {
+                for ground in grounds {
+                    let ratio = contrast(text, ground);
+                    assert!(
+                        ratio >= minimum,
+                        "{name}: {field} #{text:06x} on #{ground:06x} is {ratio:.2}"
+                    );
+                }
+            }
+            assert!(
+                contrast(palette.on_accent, palette.accent) >= 4.5,
+                "{name}: on_accent"
+            );
+            assert!(
+                contrast(palette.own_meta, palette.bubble_own) >= 3.,
+                "{name}: own_meta"
+            );
+        }
+    }
+
+    #[test]
+    fn looks_keep_their_shade_and_the_classic_look_keeps_the_hand_made_palettes() {
+        for (name, palette) in built_palettes() {
+            assert!(!name.is_empty());
+            assert_ne!(palette.shade, Shade::HighContrast);
+        }
+        assert_eq!(
+            resolve(&TEAMS, Shade::Light, &CLASSIC, 0x123456),
+            &TEAMS.light
+        );
+        assert_eq!(
+            resolve(&RUSTY_TEAMS, Shade::HighContrast, &LOOKS[2], 0),
+            &HIGH_CONTRAST
+        );
+        let custom = resolve(&CUSTOM, Shade::Dark, &CLASSIC, 0x2266ff);
+        assert_eq!(custom.background, RUSTY_TEAMS.dark.background);
+        assert_ne!(custom.accent, RUSTY_TEAMS.dark.accent);
+    }
+
+    #[test]
+    fn look_ids_are_unique() {
+        let ids: HashSet<_> = LOOKS.iter().map(|look| look.id).collect();
+        assert_eq!(ids.len(), LOOKS.len());
+        assert_eq!(
+            derive::look_by_id("skype").map(|look| look.id),
+            Some("skype")
+        );
     }
 
     #[test]

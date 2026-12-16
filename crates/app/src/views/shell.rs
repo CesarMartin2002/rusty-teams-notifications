@@ -1812,10 +1812,12 @@ impl Render for AppShell {
             }))
             .relative()
             .size_full()
-            .bg(theme::background())
+            .bg(theme::window_ground())
             .window_corners(window, cx)
             .text_color(theme::text())
             .text_size(px(14.))
+            .children(glass_window(window))
+            .children(crate::backdrop::window_backdrop(cx))
             .child(crate::frame_log::probe("first"))
             .child(user_activity::input_probe(self.user_input.clone()))
             .child(app_ui_kit::long_press::long_press_right_click())
@@ -1853,6 +1855,26 @@ impl Render for AppShell {
             .children(self.profile_card.clone())
             .child(crate::frame_log::probe("last"))
     }
+}
+
+/// A glass look lets the blurred desktop show through the window on Windows.
+fn glass_window(window: &mut Window) -> Option<AnyElement> {
+    #[cfg(windows)]
+    {
+        let wanted = if theme::is_glass() {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        };
+        static APPLIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+        let code = if theme::is_glass() { 2 } else { 1 };
+        if APPLIED.swap(code, std::sync::atomic::Ordering::Relaxed) != code {
+            window.set_background_appearance(wanted);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    None
 }
 
 fn rising_in(islands: Div, splash: &Splash, cx: &App) -> AnyElement {

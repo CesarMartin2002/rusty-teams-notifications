@@ -4,12 +4,16 @@ use gpui_kit::component::elevation::{self, Elevation, ElevationTokens};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
+pub mod derive;
 mod schemes;
 
+pub use derive::{LOOKS, Look, Pattern, look_by_id};
 pub use schemes::{
-    ColorScheme, HIGH_CONTRAST, Palette, SCHEMES, Shade, active_palette as palette,
-    active_scheme as scheme, active_shade as shade, default_scheme, palettes, scheme_by_id,
-    set_active_scheme, set_active_shade, set_thread_scheme, set_thread_shade,
+    CUSTOM, ColorScheme, DEFAULT_CUSTOM_ACCENT, HIGH_CONTRAST, Palette, SCHEMES, Shade,
+    active_look as look, active_palette as palette, active_scheme as scheme, active_shade as shade,
+    custom_accent, default_scheme, palettes, resolve, scheme_by_id, set_active_look,
+    set_active_scheme, set_active_shade, set_custom_accent, set_thread_accent, set_thread_look,
+    set_thread_scheme, set_thread_shade,
 };
 
 const FONT_FAMILY: &str = "Google Sans Flex";
@@ -58,8 +62,25 @@ pub fn load_fonts(cx: &mut App) {
     let _ = cx.text_system().add_fonts(fonts);
 }
 
+static ACTIVE_FONT: std::sync::RwLock<Option<SharedString>> = std::sync::RwLock::new(None);
+
+/// The family for the chosen font: the first one installed, else the bundled one.
+fn chosen_family(installed: &[String]) -> SharedString {
+    crate::personalization::current()
+        .font
+        .families()
+        .iter()
+        .find(|family| installed.iter().any(|name| name == *family))
+        .map(|family| SharedString::from(*family))
+        .unwrap_or_else(|| FONT_FAMILY.into())
+}
+
 pub fn apply(cx: &mut App) {
     let installed = cx.text_system().all_font_names();
+    let family = chosen_family(&installed);
+    *ACTIVE_FONT
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(family.clone());
     let mono = MONO_FAMILIES
         .iter()
         .find(|family| installed.iter().any(|name| name == *family))
@@ -71,7 +92,7 @@ pub fn apply(cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        theme.font_family = FONT_FAMILY.into();
+        theme.font_family = family;
         theme.font_size = px(BASE_FONT_SIZE);
         if let Some(mono) = mono {
             theme.mono_font_family = mono;
@@ -189,7 +210,35 @@ pub trait ElevatedSurface: Styled + Sized {
 impl<T: Styled + Sized> ElevatedSurface for T {}
 
 pub fn font_family() -> SharedString {
-    FONT_FAMILY.into()
+    ACTIVE_FONT
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .unwrap_or_else(|| FONT_FAMILY.into())
+}
+
+/// A surface fill: see-through in a glass look, so the backdrop shows.
+fn glassy(hex: u32, alpha: f32) -> Hsla {
+    let fill = color(hex);
+    if look().glass {
+        fill.opacity(alpha)
+    } else {
+        fill
+    }
+}
+
+pub fn is_glass() -> bool {
+    look().glass
+}
+
+/// The window's own fill: on Windows a glass look lets the blurred desktop through.
+pub fn window_ground() -> Hsla {
+    let fill = color(palette().background);
+    if cfg!(windows) && look().glass {
+        fill.opacity(0.55)
+    } else {
+        fill
+    }
 }
 
 pub fn background() -> Hsla {
@@ -205,15 +254,15 @@ pub fn toast_mention_fill() -> Hsla {
 }
 
 pub fn surface() -> Hsla {
-    color(palette().surface)
+    glassy(palette().surface, 0.62)
 }
 
 pub fn surface_raised() -> Hsla {
-    color(palette().surface_raised)
+    glassy(palette().surface_raised, 0.72)
 }
 
 pub fn row_hover() -> Hsla {
-    color(palette().row_hover)
+    glassy(palette().row_hover, 0.55)
 }
 
 pub fn popup() -> Hsla {
@@ -225,7 +274,7 @@ pub fn popup_hover() -> Hsla {
 }
 
 pub fn reply_surface() -> Hsla {
-    color(palette().reply_surface)
+    glassy(palette().reply_surface, 0.6)
 }
 
 pub fn border() -> Hsla {
@@ -277,11 +326,11 @@ pub fn on_accent() -> Hsla {
 }
 
 pub fn bubble_own() -> Hsla {
-    color(palette().bubble_own)
+    glassy(palette().bubble_own, 0.8)
 }
 
 pub fn bubble_other() -> Hsla {
-    color(palette().bubble_other)
+    glassy(palette().bubble_other, 0.74)
 }
 
 pub fn reaction_on_own() -> Hsla {

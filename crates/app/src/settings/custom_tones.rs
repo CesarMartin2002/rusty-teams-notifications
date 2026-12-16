@@ -16,7 +16,9 @@ use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
 use crate::notify::NotificationCenter;
 use crate::notify::custom_sound::{self, ImportError};
-use crate::notify::custom_tones::{CustomTone, PersonTones, ToneKind, normalize_user_id};
+use crate::notify::custom_tones::{
+    CustomTone, GroupTones, PersonTones, ToneKind, normalize_user_id,
+};
 use crate::runtime;
 use crate::theme;
 use crate::views::avatar::person_avatar;
@@ -44,6 +46,18 @@ enum Target {
         name: String,
         kind: ToneKind,
     },
+    Group {
+        conversation_id: String,
+        name: String,
+        kind: ToneKind,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GroupCandidate {
+    conversation_id: String,
+    name: String,
+    detail: String,
 }
 
 pub struct CustomTonesView {
@@ -51,6 +65,10 @@ pub struct CustomTonesView {
     center: Entity<NotificationCenter>,
     managing: bool,
     adding: bool,
+    managing_groups: bool,
+    adding_group: bool,
+    group_search: Entity<InputState>,
+    group_query: String,
     search: Entity<InputState>,
     query: String,
     remote: Vec<Candidate>,
@@ -66,6 +84,13 @@ fn kind_title(kind: ToneKind) -> String {
     tr(match kind {
         ToneKind::Message => "settings.custom_tones.default_message",
         ToneKind::Call => "settings.custom_tones.default_call",
+    })
+}
+
+fn group_kind_title(kind: ToneKind) -> String {
+    tr(match kind {
+        ToneKind::Message => "settings.custom_tones.group_message",
+        ToneKind::Call => "settings.custom_tones.group_call",
     })
 }
 
@@ -130,7 +155,21 @@ impl CustomTonesView {
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("settings.custom_tones.search_placeholder"))
         });
+        let group_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr("settings.custom_tones.group_search_placeholder"))
+        });
         let subscriptions = vec![
+            cx.subscribe_in(
+                &group_search,
+                window,
+                |this, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.group_query = input.read(cx).value().trim().to_owned();
+                        cx.notify();
+                    }
+                },
+            ),
             cx.observe(&center, |_, _, cx| cx.notify()),
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
@@ -145,6 +184,10 @@ impl CustomTonesView {
             center,
             managing: false,
             adding: false,
+            managing_groups: false,
+            adding_group: false,
+            group_search,
+            group_query: String::new(),
             search,
             query: String::new(),
             remote: Vec::new(),
@@ -296,6 +339,11 @@ impl CustomTonesView {
                     name,
                     kind,
                 } => tones.set_person_tone(&user_id, &name, kind, tone),
+                Target::Group {
+                    conversation_id,
+                    name,
+                    kind,
+                } => tones.set_group_tone(&conversation_id, &name, kind, tone),
             })
         });
     }
@@ -471,6 +519,295 @@ impl CustomTonesView {
             .children(rows)
     }
 
+    /// Group chats, meeting chats and channels, without the ones already listed.
+    fn group_results(&self, cx: &App) -> Vec<GroupCandidate> {
+        let state = self.app.read(cx);
+        let tones = self.center.read(cx).custom_tones();
+        let listed: HashSet<&str> = tones
+            .groups
+            .iter()
+            .map(|group| group.conversation_id.as_str())
+            .collect();
+        let mut candidates: Vec<(String, GroupCandidate)> = state
+            .sidebar
+            .chats
+            .iter()
+            .filter(|chat| !chat.kind.eq_ignore_ascii_case("oneOnOne"))
+            .filter(|chat| !listed.contains(chat.id.as_str()))
+            .map(|chat| {
+                let name = crate::app_state::chat_title(chat);
+                (
+                    name.clone(),
+                    GroupCandidate {
+                        conversation_id: chat.id.clone(),
+                        name,
+                        detail: tr_with(
+                            "settings.custom_tones.group_members",
+                            &[("count", &chat.members.len().to_string())],
+                        ),
+                    },
+                )
+            })
+            .collect();
+        for team in &state.sidebar.teams {
+            for channel in &team.channels {
+                if listed.contains(channel.id.as_str()) {
+                    continue;
+                }
+                let name = format!("{} › {}", team.team.name, channel.name);
+                candidates.push((
+                    name.clone(),
+                    GroupCandidate {
+                        conversation_id: channel.id.clone(),
+                        name,
+                        detail: tr("settings.custom_tones.group_channel"),
+                    },
+                ));
+            }
+        }
+        if self.group_query.is_empty() {
+            return candidates
+                .into_iter()
+                .map(|(_, candidate)| candidate)
+                .take(MAX_RESULTS)
+                .collect();
+        }
+        fuzzy::rank(&self.group_query, &candidates, MAX_RESULTS)
+    }
+
+    fn add_group(
+        &mut self,
+        candidate: GroupCandidate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.center.update(cx, |center, cx| {
+            center.update_custom_tones(cx, |tones| {
+                tones.add_group(&candidate.conversation_id, &candidate.name)
+            })
+        });
+        self.adding_group = false;
+        self.group_query.clear();
+        self.group_search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn remove_group(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        let conversation_id = conversation_id.to_owned();
+        self.center.update(cx, |center, cx| {
+            center.stop_preview();
+            center.update_custom_tones(cx, |tones| tones.remove_group(&conversation_id))
+        });
+    }
+
+    fn group_badge(name: &str) -> Div {
+        div()
+            .size(px(AVATAR_SIZE))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .bg(theme::accent().opacity(0.18))
+            .text_color(theme::accent_text())
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(crate::format::initials(name))
+    }
+
+    fn group_block(&self, index: usize, group: &GroupTones, cx: &mut Context<Self>) -> Div {
+        let remove_id = group.conversation_id.clone();
+        let rows: Vec<Div> = ToneKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let tone = group.get(kind).cloned();
+                let detail = tone.as_ref().map_or_else(
+                    || tr("settings.custom_tones.same_as_default"),
+                    |tone| tone.label.clone(),
+                );
+                control_row(
+                    group_kind_title(kind),
+                    detail,
+                    self.tone_buttons(
+                        format!("custom-tone-group-{index}-{}", kind_id(kind)),
+                        Target::Group {
+                            conversation_id: group.conversation_id.clone(),
+                            name: group.name.clone(),
+                            kind,
+                        },
+                        tone,
+                        cx,
+                    ),
+                )
+                .pl(px(ROW_INSET + AVATAR_SIZE + 10.))
+            })
+            .collect();
+        v_flex()
+            .w_full()
+            .py(px(4.))
+            .rounded(px(8.))
+            .bg(theme::surface())
+            .child(
+                h_flex()
+                    .w_full()
+                    .px(px(ROW_INSET))
+                    .pt(px(8.))
+                    .gap(px(10.))
+                    .items_center()
+                    .child(Self::group_badge(&group.name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(group.name.clone()),
+                    )
+                    .child(
+                        text_button(
+                            ("custom-tone-remove-group", index),
+                            tr("settings.custom_tones.remove_group"),
+                        )
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.remove_group(&remove_id, cx)),
+                        ),
+                    ),
+            )
+            .children(rows)
+    }
+
+    fn add_group_panel(&self, cx: &mut Context<Self>) -> Div {
+        let field = h_flex()
+            .w_full()
+            .h(px(FIELD_HEIGHT))
+            .px(px(10.))
+            .gap(px(8.))
+            .items_center()
+            .rounded(px(6.))
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .child(icon(IconName::Search, 14., theme::text_muted()))
+            .child(
+                div().flex_1().child(
+                    Input::new(&self.group_search)
+                        .appearance(false)
+                        .bordered(false),
+                ),
+            );
+        let results = self.group_results(cx);
+        let empty = results.is_empty();
+        let rows: Vec<AnyElement> = results
+            .into_iter()
+            .enumerate()
+            .map(|(index, candidate)| {
+                let (name, detail) = (candidate.name.clone(), candidate.detail.clone());
+                h_flex()
+                    .id(("custom-tone-group-candidate", index))
+                    .w_full()
+                    .h(px(RESULT_HEIGHT))
+                    .px(px(8.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme::row_hover()))
+                    .child(Self::group_badge(&name))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(px(14.)).child(name))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_muted())
+                                    .child(detail),
+                            ),
+                    )
+                    .child(icon(IconName::Plus, 14., theme::text_muted()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_group(candidate.clone(), window, cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        v_flex()
+            .w_full()
+            .px(px(ROW_INSET))
+            .py(px(8.))
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("settings.custom_tones.add_group_title")),
+            )
+            .child(field)
+            .children(rows)
+            .when(empty, |panel| {
+                panel.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("settings.custom_tones.no_group_found")),
+                )
+            })
+            .child(h_flex().justify_end().child(
+                text_button("custom-tone-add-group-cancel", tr("common.cancel")).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.adding_group = false;
+                        this.group_query.clear();
+                        this.group_search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        cx.notify();
+                    }),
+                ),
+            ))
+    }
+
+    fn groups_panel(&self, cx: &mut Context<Self>) -> Div {
+        let groups = self.center.read(cx).custom_tones().groups.clone();
+        let blocks: Vec<Div> = groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| self.group_block(index, group, cx))
+            .collect();
+        v_flex()
+            .w_full()
+            .pl(px(ROW_INSET))
+            .gap(px(8.))
+            .when(groups.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .px(px(ROW_INSET))
+                        .text_size(px(13.))
+                        .text_color(theme::text_muted())
+                        .child(tr("settings.custom_tones.no_groups")),
+                )
+            })
+            .children(blocks)
+            .child(if self.adding_group {
+                self.add_group_panel(cx)
+            } else {
+                h_flex().px(px(ROW_INSET)).child(
+                    text_button(
+                        "custom-tone-add-group",
+                        tr("settings.custom_tones.add_group"),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.adding_group = true;
+                        this.group_search
+                            .update(cx, |input, cx| input.focus(window, cx));
+                        cx.notify();
+                    })),
+                )
+            })
+    }
+
     fn add_panel(&self, cx: &mut Context<Self>) -> Div {
         let field = h_flex()
             .w_full()
@@ -625,6 +962,16 @@ impl Render for CustomTonesView {
             )
         };
         let managing = self.managing;
+        let managing_groups = self.managing_groups;
+        let group_count = self.center.read(cx).custom_tones().groups.len();
+        let groups_detail = if group_count == 0 {
+            tr("settings.custom_tones.per_group_detail")
+        } else {
+            tr_with(
+                "settings.custom_tones.per_group_count",
+                &[("count", &group_count.to_string())],
+            )
+        };
         v_flex()
             .w_full()
             .child(caption(tr("settings.custom_tones.caption")))
@@ -678,5 +1025,25 @@ impl Render for CustomTonesView {
                 )
             })
             .when(managing, |view| view.child(self.people_panel(cx)))
+            .child(control_row(
+                tr("settings.custom_tones.per_group"),
+                groups_detail,
+                text_button(
+                    "custom-tone-manage-groups",
+                    if managing_groups {
+                        tr("settings.custom_tones.hide")
+                    } else {
+                        tr("settings.custom_tones.manage")
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.managing_groups = !this.managing_groups;
+                    if !this.managing_groups {
+                        this.adding_group = false;
+                    }
+                    cx.notify();
+                })),
+            ))
+            .when(managing_groups, |view| view.child(self.groups_panel(cx)))
     }
 }

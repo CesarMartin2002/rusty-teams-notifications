@@ -24,6 +24,7 @@ pub fn system_theme(appearance: WindowAppearance) -> SystemTheme {
 }
 
 pub fn install(store: &Store, cx: &mut App) {
+    crate::personalization::activate(crate::personalization::load(store));
     let settings = appearance::load(store);
     let system = system_theme(cx.window_appearance());
     theme::set_active_scheme(settings.color_scheme.id);
@@ -69,6 +70,28 @@ pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut Ap
     };
     store_settings(settings, store, cx);
     restyle(cx);
+}
+
+/// Saves and applies look-and-feel choices: look, custom color, font, shapes, animations.
+pub fn set_personalization(
+    settings: crate::personalization::Personalization,
+    store: &Store,
+    cx: &mut App,
+) {
+    crate::personalization::save(store, &settings);
+    crate::personalization::activate(settings);
+    theme::apply(cx);
+    cx.refresh_windows();
+}
+
+pub fn update_personalization(
+    store: &Store,
+    cx: &mut App,
+    change: impl FnOnce(&mut crate::personalization::Personalization),
+) {
+    let mut settings = (*crate::personalization::current()).clone();
+    change(&mut settings);
+    set_personalization(settings, store, cx);
 }
 
 pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {
