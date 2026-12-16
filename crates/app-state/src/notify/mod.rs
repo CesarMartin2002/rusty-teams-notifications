@@ -1,3 +1,4 @@
+pub mod custom_tones;
 pub mod desktop_payload;
 pub mod incoming;
 pub mod layout;
@@ -14,7 +15,7 @@ pub use desktop_payload::{
     action, meeting_payload, message_payload, ring_payload,
 };
 
-pub use app_base::notify::{badge, platform, sound_cache, sounds};
+pub use app_base::notify::{badge, custom_sound, platform, sound_cache, sounds};
 pub use chatsvc::sound_settings;
 pub use incoming::{IncomingTracker, LateArrivals, preview_of};
 #[cfg(windows)]

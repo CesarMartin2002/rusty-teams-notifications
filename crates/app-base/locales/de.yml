@@ -253,6 +253,37 @@ settings:
     behavior_auto: Alle Nachrichten automatisch übersetzen
     behavior_never: Nie übersetzen
     never_translate: Nachrichten in diesen Sprachen nie übersetzen
+  custom_tones:
+    caption: Eigene Töne
+    intro: "Wähle eine eigene Audiodatei (%{formats}). Sie wird in den Datenordner der App kopiert und nur auf diesem Computer verwendet."
+    default_message: Nachrichtenton für alle
+    default_call: Klingelton für alle
+    teams_message_sound: Der oben gewählte Teams-Benachrichtigungston
+    teams_call_sound: Der Teams-Klingelton aus Einstellungen > Anrufe
+    per_person: Töne pro Person
+    per_person_detail: Der eigene Ton einer Person hat Vorrang vor dem Ton für alle
+    per_person_count: "%{count} Personen mit eigenem Ton"
+    manage: Verwalten
+    hide: Ausblenden
+    person_message: Nachrichten
+    person_call: Anrufe
+    same_as_default: Wie für alle
+    choose_file: Datei wählen…
+    change_file: Ändern…
+    clear: Entfernen
+    remove_person: Person entfernen
+    no_people: Noch hat niemand einen eigenen Ton.
+    add_person: Person hinzufügen
+    add_title: Person hinzufügen
+    search_placeholder: Nach Name oder E-Mail suchen
+    searching: Suche läuft…
+    nobody_found: Niemand gefunden
+    importing: Datei wird geprüft…
+    error_format: "Dieser Dateityp wird nicht unterstützt. Verwende einen dieser: %{formats}."
+    error_size: "Die Datei ist zu gross (Grenze %{size} MB)."
+    error_decode: Die Datei konnte nicht als Audio gelesen werden.
+    error_io: "Die Datei konnte nicht kopiert werden: %{detail}"
+    error_folder: Die App hat keinen Datenordner für die Datei.
   notifications:
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"

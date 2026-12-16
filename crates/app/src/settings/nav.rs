@@ -80,6 +80,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.flash_taskbar"),
             tr("settings.notifications.hide_in_calls"),
             tr("settings.notifications.send_test"),
+            tr("settings.custom_tones.caption"),
+            tr("settings.custom_tones.per_person"),
         ],
         SettingsSection::Appearance => vec![
             tr("settings.appearance.region.title"),

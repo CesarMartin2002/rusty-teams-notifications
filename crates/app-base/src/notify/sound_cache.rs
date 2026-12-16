@@ -3,10 +3,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gpui_kit::App;
 
-use super::platform;
+use super::{custom_sound, platform};
 
 pub const TEAMS_SOUND_BASE_URL: &str = chatsvc::teams_cdn::SOUND_BASE_URL;
 const SOUND_DIRECTORY: &str = "sounds";
@@ -100,6 +101,52 @@ pub fn start(file_name: &'static str, looped: bool, cx: &App) -> SoundHandle {
     cx.background_executor()
         .spawn(async move {
             if let Some(bytes) = loading.await
+                && !flag.load(Ordering::SeqCst)
+            {
+                platform::play_mp3_until(bytes, looped, flag);
+            }
+        })
+        .detach();
+    SoundHandle { stop }
+}
+
+/// Plays a sound file the user picked. When the copy cannot be read the Teams sound
+/// `fallback` plays instead. `limit` stops a long file after that time; dropping the
+/// handle stops it at once.
+pub fn start_file(
+    path: PathBuf,
+    looped: bool,
+    limit: Option<Duration>,
+    fallback: &'static str,
+    cx: &App,
+) -> SoundHandle {
+    let stop = Arc::new(AtomicBool::new(false));
+    let executor = cx.background_executor().clone();
+    if let Some(limit) = limit {
+        let flag = stop.clone();
+        let timer = executor.timer(limit);
+        executor
+            .spawn(async move {
+                timer.await;
+                flag.store(true, Ordering::SeqCst);
+            })
+            .detach();
+    }
+    let fallback_loading = load(fallback, cx);
+    let flag = stop.clone();
+    executor
+        .spawn(async move {
+            let bytes = match custom_sound::read(&path) {
+                Some(bytes) => Some(bytes),
+                None => {
+                    log::warn!(
+                        "custom sound {} not readable, Teams sound used",
+                        path.display()
+                    );
+                    fallback_loading.await
+                }
+            };
+            if let Some(bytes) = bytes
                 && !flag.load(Ordering::SeqCst)
             {
                 platform::play_mp3_until(bytes, looped, flag);

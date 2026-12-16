@@ -10,6 +10,7 @@ use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::badge::{Badge, badge_for};
+use super::custom_tones::{self, CustomTones, ToneKind};
 #[cfg(target_os = "linux")]
 use super::desktop_payload::{
     self, DesktopKey, DesktopPayload, MeetingLabels, MessageLabels, RingLabels, action,
@@ -71,6 +72,9 @@ const DEMO_RING_KIND_ENV: &str = "TEAMS_DEMO_RING_KIND";
 const DEMO_CALL_ENV: &str = "TEAMS_DEMO_CALL";
 const DEMO_SCENE_DELAY: Duration = Duration::from_millis(1500);
 const AGENT_BODY_LINES: usize = 2;
+/// A picked message tone stops after this, so a whole song does not play for every message.
+const CUSTOM_MESSAGE_TONE_LIMIT: Duration = Duration::from_secs(10);
+const CUSTOM_TONE_PREVIEW: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum CallToast {
@@ -147,6 +151,9 @@ pub struct NotificationCenter {
     call_windows: HashMap<CallToast, OpenWindow>,
     call_opening: HashSet<CallToast>,
     ring_tone: Option<SoundHandle>,
+    /// The custom message tone that is playing; a new one stops it.
+    message_tone: Option<SoundHandle>,
+    custom_tones: CustomTones,
     ringback: Option<SoundHandle>,
     reconnecting: Option<SoundHandle>,
     preview: Option<SoundHandle>,
@@ -197,6 +204,7 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut settings = settings::load(&app.read(cx).store);
+        let custom_tones = custom_tones::load(&app.read(cx).store);
         settings.account = app.read(cx).account_chat_settings().notifications;
         let app_icon = active_appearance::current(cx).app_icon;
         let initial_presence = tray_presence_from(&app.read(cx), false);
@@ -256,6 +264,8 @@ impl NotificationCenter {
             call_windows: HashMap::new(),
             call_opening: HashSet::new(),
             ring_tone: None,
+            message_tone: None,
+            custom_tones,
             ringback: None,
             reconnecting: None,
             preview: None,
@@ -521,8 +531,49 @@ impl NotificationCenter {
         self.preview = Some(sound_cache::start(file_name, false, cx));
     }
 
-    fn play_notification_sound(&self, cx: &App) {
+    pub fn custom_tones(&self) -> &CustomTones {
+        &self.custom_tones
+    }
+
+    pub fn update_custom_tones(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut CustomTones),
+    ) {
+        change(&mut self.custom_tones);
+        custom_tones::save(&self.app.read(cx).store, &self.custom_tones);
+        cx.notify();
+    }
+
+    /// Plays a picked file for a while, as the settings page's "Preview" does.
+    pub fn preview_custom_tone(&mut self, file: std::path::PathBuf, cx: &mut Context<Self>) {
+        let fallback = self.settings.sounds.notification_sound_type.file_name();
+        self.preview = Some(sound_cache::start_file(
+            file,
+            false,
+            Some(CUSTOM_TONE_PREVIEW),
+            fallback,
+            cx,
+        ));
+    }
+
+    pub fn stop_preview(&mut self) {
+        self.preview = None;
+    }
+
+    /// `sender` picks that person's own tone when they have one.
+    fn play_notification_sound(&mut self, sender: Option<&str>, cx: &App) {
         let file_name = self.settings.sounds.notification_sound_type.file_name();
+        if let Some(tone) = self.custom_tones.tone_for(ToneKind::Message, sender) {
+            self.message_tone = Some(sound_cache::start_file(
+                tone.file.clone(),
+                false,
+                Some(CUSTOM_MESSAGE_TONE_LIMIT),
+                file_name,
+                cx,
+            ));
+            return;
+        }
         sound_cache::play_or(file_name, platform::play_sound, cx);
     }
 
@@ -754,7 +805,7 @@ impl NotificationCenter {
             if decision.urgent_sound {
                 self.play_urgent_sound(cx);
             } else {
-                self.play_notification_sound(cx);
+                self.play_notification_sound(incoming.sender_id.as_deref(), cx);
             }
         }
         if let Some(user_id) = incoming.sender_id.clone() {
@@ -785,7 +836,7 @@ impl NotificationCenter {
                 .to_string();
         }
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
-            self.play_notification_sound(cx);
+            self.play_notification_sound(None, cx);
         }
         self.sync_windows(cx);
     }
@@ -878,7 +929,7 @@ impl NotificationCenter {
                 .to_string();
         }
         if decision.sound && !self.app.read(cx).mode.demo {
-            self.play_notification_sound(cx);
+            self.play_notification_sound(None, cx);
         }
         self.sync_windows(cx);
     }
@@ -966,7 +1017,7 @@ impl NotificationCenter {
                 .to_string();
         }
         if decision.sound && !self.demo_mode {
-            self.play_notification_sound(cx);
+            self.play_notification_sound(None, cx);
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -1283,9 +1334,29 @@ impl NotificationCenter {
         }
         let environment = self.environment("", cx);
         let native_call = self.calls.read(cx).call.is_some();
-        if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
-            self.ring_tone = Some(sound_cache::start(ringtone.file_name(), true, cx));
-        }
+        let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) else {
+            return;
+        };
+        // During a call the short call-waiting beep stays: a song over the call would be too much.
+        let caller = self
+            .home
+            .read(cx)
+            .rings
+            .ringing()
+            .next()
+            .and_then(|entry| entry.caller_user_id());
+        let custom = (!native_call)
+            .then(|| {
+                self.custom_tones
+                    .tone_for(ToneKind::Call, caller.as_deref())
+            })
+            .flatten();
+        self.ring_tone = Some(match custom {
+            Some(tone) => {
+                sound_cache::start_file(tone.file.clone(), true, None, ringtone.file_name(), cx)
+            }
+            None => sound_cache::start(ringtone.file_name(), true, cx),
+        });
     }
 
     fn sync_call_sounds(&mut self, cx: &Context<Self>) {

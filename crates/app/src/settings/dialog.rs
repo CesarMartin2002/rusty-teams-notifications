@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::caldav_form::{CalDavForm, IcsForm};
+use super::custom_tones::CustomTonesView;
 use super::devices::DevicesView;
 use super::google_client_form::GoogleClientForm;
 use super::help::HelpView;
@@ -68,6 +69,7 @@ pub struct SettingsDialog {
     center: Entity<NotificationCenter>,
     section: SettingsSection,
     devices: Option<Entity<DevicesView>>,
+    custom_tones: Option<Entity<CustomTonesView>>,
     help: Option<Entity<HelpView>>,
     mcp: Option<Entity<McpView>>,
     agents: Option<Entity<AgentsSettings>>,
@@ -112,6 +114,7 @@ impl SettingsDialog {
             center,
             section,
             devices: None,
+            custom_tones: None,
             help: None,
             mcp: None,
             agents: None,
@@ -140,6 +143,15 @@ impl SettingsDialog {
             }
         } else {
             self.devices = None;
+        }
+        if section == SettingsSection::Notifications {
+            if self.custom_tones.is_none() {
+                let (app, center) = (self.app.clone(), self.center.clone());
+                self.custom_tones =
+                    Some(cx.new(|cx| CustomTonesView::new(app, center, window, cx)));
+            }
+        } else {
+            self.custom_tones = None;
         }
         if section == SettingsSection::Help {
             if self.help.is_none() {
@@ -222,7 +234,8 @@ impl SettingsDialog {
                 general::render(&self.center, &self.app, cx).into_any_element()
             }
             SettingsSection::Notifications => {
-                notifications::render(&self.center, &self.app, cx).into_any_element()
+                notifications::render(&self.center, &self.app, self.custom_tones.as_ref(), cx)
+                    .into_any_element()
             }
             SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),

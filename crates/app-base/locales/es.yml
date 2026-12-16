@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Español
 common:
+  preview: Escuchar
   cancel: Cancelar
   save: Guardar
   close: Cerrar
@@ -208,6 +209,37 @@ settings:
     behavior_auto: Traducir automáticamente todos los mensajes
     behavior_never: No traducir nunca
     never_translate: No traducir nunca los mensajes en estos idiomas
+  custom_tones:
+    caption: Tonos personalizados
+    intro: "Elige tu propio archivo de sonido (%{formats}). Se copia en la carpeta de datos de la app y solo se usa en este equipo."
+    default_message: Tono de mensaje para todos
+    default_call: Tono de llamada para todos
+    teams_message_sound: El sonido de notificación de Teams elegido arriba
+    teams_call_sound: El tono de Teams de Configuración > Llamadas
+    per_person: Tonos por persona
+    per_person_detail: El tono propio de una persona tiene prioridad sobre el de todos
+    per_person_count: "%{count} personas con tono propio"
+    manage: Gestionar
+    hide: Ocultar
+    person_message: Mensajes
+    person_call: Llamadas
+    same_as_default: Igual que para todos
+    choose_file: Elegir archivo…
+    change_file: Cambiar…
+    clear: Quitar
+    remove_person: Quitar persona
+    no_people: Todavía nadie tiene un tono propio.
+    add_person: Añadir persona
+    add_title: Añadir una persona
+    search_placeholder: Buscar por nombre o correo
+    searching: Buscando…
+    nobody_found: No se encontró a nadie
+    importing: Comprobando el archivo…
+    error_format: "Ese tipo de archivo no es compatible. Usa uno de estos: %{formats}."
+    error_size: "El archivo es demasiado grande (límite %{size} MB)."
+    error_decode: No se pudo leer el archivo como audio.
+    error_io: "No se pudo copiar el archivo: %{detail}"
+    error_folder: La app no tiene carpeta de datos donde guardar el archivo.
   notifications:
     flash_taskbar: Hacer parpadear la barra de tareas al recibir notificaciones
     flash_taskbar_detail: Con mensajes nuevos, hasta que abras la ventana

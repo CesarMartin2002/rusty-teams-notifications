@@ -5,6 +5,7 @@ mod caldav_form;
 mod calendar;
 mod calls;
 mod chats;
+mod custom_tones;
 mod devices;
 mod dialog;
 mod general;

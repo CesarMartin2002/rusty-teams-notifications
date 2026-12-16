@@ -253,6 +253,37 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+  custom_tones:
+    caption: Custom tones
+    intro: "Pick your own sound file (%{formats}). It is copied into the app's data folder and only used on this computer."
+    default_message: Message tone for everyone
+    default_call: Ringtone for everyone
+    teams_message_sound: The Teams notification sound chosen above
+    teams_call_sound: The Teams ringtone from Settings > Calls
+    per_person: Tones per person
+    per_person_detail: A person's own tone wins over the tone for everyone
+    per_person_count: "%{count} people with their own tone"
+    manage: Manage
+    hide: Hide
+    person_message: Messages
+    person_call: Calls
+    same_as_default: Same as for everyone
+    choose_file: Choose file…
+    change_file: Change…
+    clear: Remove
+    remove_person: Remove person
+    no_people: Nobody has a tone of their own yet.
+    add_person: Add person
+    add_title: Add a person
+    search_placeholder: Search by name or email
+    searching: Searching…
+    nobody_found: Nobody found
+    importing: Checking the file…
+    error_format: "That file type is not supported. Use one of: %{formats}."
+    error_size: "The file is too big (limit %{size} MB)."
+    error_decode: The file could not be read as audio.
+    error_io: "The file could not be copied: %{detail}"
+    error_folder: The app has no data folder to keep the file in.
   notifications:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"

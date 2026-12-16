@@ -7,6 +7,7 @@ use super::account::{
     ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select,
     meeting_chats_detail, preset_detail,
 };
+use super::custom_tones::CustomTonesView;
 use super::rows::{Choice, caption, control_row, select, text_button, toggle_row};
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -71,7 +72,12 @@ const HIDE_IN_CALLS: Toggle = Toggle {
     field: |settings| &mut settings.mute_in_calls,
 };
 
-pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &App) -> Div {
+pub fn render(
+    center: &Entity<NotificationCenter>,
+    app: &Entity<AppState>,
+    custom_tones: Option<&Entity<CustomTonesView>>,
+    cx: &App,
+) -> Div {
     let account = app.read(cx).account_chat_settings().notifications;
     let mut current = center.read(cx).settings().clone();
     let corner = current.corner;
@@ -140,6 +146,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             |settings| &mut settings.sounds.urgent_sound_type,
         ))
         .children(call_sounds)
+        .children(custom_tones.cloned())
         .child(caption(tr("settings.caption.teams_and_channels")))
         .child(account_select(
             app,
