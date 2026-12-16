@@ -1,0 +1,58 @@
+# Fork build: only the Windows x64 .exe, with the custom tones change.
+# Same steps as the "Windows" job in build.yml, without the release and signing jobs.
+# No TEAMS_RELEASE_PUBLIC_KEY: this build refuses automatic updates to the official
+# releases, so it is not replaced by a version without custom tones.
+name: Windows (tonos personalizados)
+
+on:
+  push:
+    branches: [tonos-personalizados]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tonos
+
+      - uses: ./.github/actions/setup-windows
+
+      - name: Build
+        run: cargo build -p app --release --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\""
+
+      - name: Name and hash
+        run: |
+          mkdir -p out
+          cp target/release/teams.exe out/rusty-teams-0_10_1-tonos-windows-amd64.exe
+          cd out
+          sha256sum rusty-teams-0_10_1-tonos-windows-amd64.exe | tee SHA256.txt
+          echo "### SHA256" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rusty-teams-tonos-windows-amd64
+          path: out/
