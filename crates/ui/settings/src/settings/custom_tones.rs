@@ -687,8 +687,6 @@ impl CustomTonesView {
             .items_center()
             .rounded(px(6.))
             .bg(theme::surface())
-            .border_1()
-            .border_color(theme::border())
             .child(icon(IconName::Search, 14., theme::text_muted()))
             .child(
                 div().flex_1().child(
@@ -817,8 +815,6 @@ impl CustomTonesView {
             .items_center()
             .rounded(px(6.))
             .bg(theme::surface())
-            .border_1()
-            .border_color(theme::border())
             .child(icon(IconName::Search, 14., theme::text_muted()))
             .child(
                 div()

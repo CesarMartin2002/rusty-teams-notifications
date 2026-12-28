@@ -110,10 +110,11 @@ pub fn render_pin_banner(data: PinBannerData, actions: PinBannerActions) -> AnyE
         .gap(px(8.))
         .items_center()
         .rounded(px(8.))
-        .bg(theme::row_hover())
+        // Solid in a glass look too: the messages scroll behind it.
+        .bg(theme::color(theme::palette().row_hover))
         .shadow(theme::toast_shadow())
         .cursor_pointer()
-        .hover(|banner| banner.bg(theme::surface_raised()))
+        .hover(|banner| banner.bg(theme::color(theme::palette().surface_raised)))
         .on_click(move |_, window, cx| open(window, cx))
         .child(icon(IconName::Pin, 14., theme::accent_text()))
         .child(
