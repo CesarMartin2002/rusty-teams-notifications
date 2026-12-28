@@ -28,6 +28,7 @@ gpui-kit.workspace = true
 log = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 mcp.workspace = true
+serde_json.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true

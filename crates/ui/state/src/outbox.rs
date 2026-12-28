@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
 use crate::notice::short_error;
-use crate::outgoing::Outgoing;
+use crate::outgoing::{Outgoing, ReplyPreview};
 use crate::personal_sync::my_display_name;
 use crate::runtime;
 use crate::stored_outgoing::{decode, encode};
@@ -75,12 +75,17 @@ pub async fn deliver(
     let extras = outgoing.extras();
     let html = outgoing.html();
     let mentions = &outgoing.mentions;
-    let record = match (target, &outgoing.reply) {
-        (_, Some(reply)) => {
+    let quoted: Vec<&str> = outgoing
+        .replies
+        .iter()
+        .map(|reply| reply.message_id.as_str())
+        .collect();
+    let record = match (target, quoted.is_empty()) {
+        (_, false) => {
             engine
                 .reply_in_thread_with_extras(
                     conversation_id,
-                    &reply.message_id,
+                    &quoted,
                     thread_root_id,
                     &html,
                     mentions,
@@ -88,12 +93,12 @@ pub async fn deliver(
                 )
                 .await
         }
-        (OutboxTarget::Flat, None) => {
+        (OutboxTarget::Flat, true) => {
             engine
                 .send_message_with_extras(conversation_id, &html, None, mentions, &extras)
                 .await
         }
-        (OutboxTarget::Post, None) => match &outgoing.banner {
+        (OutboxTarget::Post, true) => match &outgoing.banner {
             Some(banner) => {
                 let posted = engine
                     .post_announcement(
@@ -127,7 +132,7 @@ pub async fn deliver(
                     .await
             }
         },
-        (OutboxTarget::Thread, None) => {
+        (OutboxTarget::Thread, true) => {
             engine
                 .send_message_with_extras(conversation_id, &html, thread_root_id, mentions, &extras)
                 .await
@@ -192,6 +197,42 @@ fn is_duplicate(
         })
 }
 
+/// A file-only message has no caption to compare, and repeated captions can refer to
+/// different uploads. Match the full set of references in the original thread.
+fn sent_files_match(
+    message: &MessageRecord,
+    outgoing: &Outgoing,
+    thread_root: Option<&str>,
+) -> bool {
+    if message.reply_to_id.as_deref() != thread_root {
+        return false;
+    }
+    // A cloud reference can be intentionally shared again with another caption.
+    if outgoing.files.iter().all(|file| file.uploaded.is_none())
+        && comparable(&plain_text(&message.body_html)) != comparable(&outgoing.text())
+    {
+        return false;
+    }
+    let mut stored = teams_core::attachments(message);
+    stored.retain(|attachment| attachment.is_file());
+    if stored.len() != outgoing.files.len() {
+        return false;
+    }
+    for file in &outgoing.files {
+        let reference = &file.reference;
+        let Some(index) = stored.iter().position(|attachment| {
+            attachment.id.as_deref().is_some_and(|id| {
+                !id.is_empty() && id.eq_ignore_ascii_case(&reference.attachment_id)
+            }) || (!reference.content_url.is_empty()
+                && attachment.url.as_deref() == Some(&reference.content_url))
+        }) else {
+            return false;
+        };
+        stored.swap_remove(index);
+    }
+    true
+}
+
 /// Personal replay has no client message id. A row left behind after a successful post is
 /// treated as delivered when the same text is already in the chat.
 async fn personal_already_sent(
@@ -215,6 +256,16 @@ async fn personal_already_sent(
     is_duplicate(&recent, &me, record.created_at, &outgoing.text())
 }
 
+/// The same text in another thread is another message.
+fn keep_place(recent: &mut Vec<MessageRecord>, thread_root: Option<&str>) {
+    recent.retain(|message| message.reply_to_id.as_deref() == thread_root);
+}
+
+/// The same text in the thread alone is not the reply that was to stand in the chat too.
+fn keep_shared(recent: &mut Vec<MessageRecord>, shared: &HashSet<String>) {
+    recent.retain(|message| shared.contains(&message.message_id));
+}
+
 async fn already_sent(
     engine: &Engine,
     record: &mut OutboxRecord,
@@ -230,9 +281,24 @@ async fn already_sent(
     let Some(me) = engine.me() else {
         return Ok(false);
     };
-    let recent = engine
-        .store()
-        .messages(&record.conversation_id, None, RECENT_MESSAGES)?;
+    let store = engine.store();
+    let mut recent = store.messages(&record.conversation_id, None, RECENT_MESSAGES)?;
+    keep_place(&mut recent, record.thread_root_id.as_deref());
+    if outgoing.share_in_main {
+        keep_shared(
+            &mut recent,
+            &store.shared_reply_ids(&record.conversation_id)?,
+        );
+    }
+    if !outgoing.files.is_empty() {
+        let since = record.created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
+        return Ok(recent.iter().any(|message| {
+            !message.deleted
+                && message.sender_id.as_deref() == Some(&me.user_id)
+                && message.created_at >= since
+                && sent_files_match(message, outgoing, record.thread_root_id.as_deref())
+        }));
+    }
     Ok(is_duplicate(
         &recent,
         &me.user_id,
@@ -366,31 +432,43 @@ fn with_personal_quote(
     outgoing: &Outgoing,
     body: String,
 ) -> String {
-    let Some(reply) = outgoing.reply.as_ref() else {
-        return body;
-    };
-    let original = store
-        .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
-        .ok()
-        .and_then(|mut messages| messages.remove(&reply.message_id));
-    let blockquote = quote_html(&QuoteInfo {
-        message_id: reply.message_id.clone(),
-        preview: reply.excerpt.clone(),
-        sender_name: original
-            .as_ref()
-            .and_then(|message| message.sender_name.clone())
-            .or_else(|| Some(reply.author.clone())),
-    });
-    format!("{blockquote}{body}")
+    let blockquotes: String = outgoing
+        .replies
+        .iter()
+        .map(|reply| {
+            let original = quoted_original(store, record, reply);
+            quote_html(&QuoteInfo {
+                message_id: reply.message_id.clone(),
+                preview: reply.excerpt.clone(),
+                sender_name: original
+                    .and_then(|message| message.sender_name)
+                    .or_else(|| Some(reply.author.clone())),
+            })
+        })
+        .collect();
+    format!("{blockquotes}{body}")
+}
+
+fn quoted_original(
+    store: &Store,
+    record: &OutboxRecord,
+    reply: &ReplyPreview,
+) -> Option<MessageRecord> {
+    store
+        .messages_by_id(
+            &record.conversation_id,
+            std::slice::from_ref(&reply.message_id),
+        )
+        .ok()?
+        .remove(&reply.message_id)
 }
 
 fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> Value {
-    let quoted: Vec<Value> = match outgoing.reply.as_ref() {
-        Some(reply) => {
-            let original = store
-                .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
-                .ok()
-                .and_then(|mut messages| messages.remove(&reply.message_id));
+    let quoted: Vec<Value> = outgoing
+        .replies
+        .iter()
+        .map(|reply| {
+            let original = quoted_original(store, record, reply);
             let sender = original
                 .as_ref()
                 .and_then(|message| message.sender_id.as_deref())
@@ -399,10 +477,9 @@ fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &
             let time = original
                 .map(|message| message.created_at.timestamp_millis())
                 .unwrap_or_else(|| Utc::now().timestamp_millis());
-            vec![json!({"messageId": reply.message_id, "sender": sender, "time": time})]
-        }
-        None => Vec::new(),
-    };
+            json!({"messageId": reply.message_id, "sender": sender, "time": time})
+        })
+        .collect();
     json!({
         "importance": outgoing.importance.stored(),
         "links": outgoing
@@ -848,7 +925,7 @@ mod tests {
     use teams_core::Draft;
 
     use super::*;
-    use crate::outgoing::{InlineImage, OutgoingFile, OutgoingImage, ReplyPreview};
+    use crate::outgoing::{InlineImage, OutgoingFile, OutgoingImage};
 
     fn message(sender: &str, second: u32, html: &str) -> MessageRecord {
         MessageRecord {
@@ -861,6 +938,40 @@ mod tests {
 
     fn sent_at(second: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 6, 9, 0, second).unwrap()
+    }
+
+    #[test]
+    fn the_same_text_in_another_thread_is_another_message() {
+        let reply = |root: Option<&str>| MessageRecord {
+            reply_to_id: root.map(str::to_owned),
+            ..message("me", 25, "<p>Yes</p>")
+        };
+        let sent_already = |in_thread: Option<&str>, wanted: Option<&str>| {
+            let mut recent = vec![reply(in_thread)];
+            keep_place(&mut recent, wanted);
+            is_duplicate(&recent, "me", sent_at(30), "Yes")
+        };
+        assert!(sent_already(Some("a"), Some("a")));
+        assert!(sent_already(None, None));
+        assert!(!sent_already(Some("b"), Some("a")));
+        assert!(!sent_already(Some("a"), None));
+        assert!(!sent_already(None, Some("a")));
+    }
+
+    #[test]
+    fn a_reply_in_the_thread_alone_is_not_the_one_for_the_chat_too() {
+        let reply = |id: &str| MessageRecord {
+            message_id: id.to_owned(),
+            ..message("me", 25, "<p>Yes</p>")
+        };
+        let mut recent = vec![reply("thread-only")];
+        assert!(is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        let shared = HashSet::from(["both".to_owned()]);
+        keep_shared(&mut recent, &shared);
+        assert!(!is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        recent = vec![reply("thread-only"), reply("both")];
+        keep_shared(&mut recent, &shared);
+        assert!(is_duplicate(&recent, "me", sent_at(30), "Yes"));
     }
 
     fn sending(id: &str, conversation_id: &str, second: u32) -> OutboxRecord {
@@ -890,17 +1001,18 @@ mod tests {
             draft: Draft::plain("a \u{FFFC} b \u{FFFC}"),
             subject: None,
             mentions: Vec::new(),
-            reply: Some(ReplyPreview {
+            replies: vec![ReplyPreview {
                 message_id: "1".to_owned(),
                 author: "Ada".to_owned(),
                 excerpt: "earlier".to_owned(),
-            }),
+            }],
             edit: None,
             images: vec![image(vec![1]), image(vec![2])],
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
             banner: None,
+            share_in_main: false,
         }
     }
 
@@ -1031,6 +1143,38 @@ mod tests {
             saved_before(vec![sending("c1", "c", 5)], sent_at(5), &released).len(),
             1
         );
+    }
+
+    #[test]
+    fn interrupted_file_sends_match_the_attachment_and_thread_even_without_text() {
+        let mut outgoing = reply_with_images();
+        outgoing.draft = Draft::plain("");
+        outgoing.images.clear();
+        outgoing.replies.clear();
+        outgoing.files.push(OutgoingFile {
+            name: "report.pdf".into(),
+            size: 10,
+            kind: teams_core::FileKind::Pdf,
+            reference: teams_core::FileReference {
+                attachment_id: "guid-1".into(),
+                content_url: "https://files.example/report.pdf".into(),
+                name: "report.pdf".into(),
+            },
+            uploaded: None,
+        });
+        let mut sent = message("me", 31, "");
+        sent.attachments_json = r#"[{"content_type":"reference","id":"GUID-1","url":"https://files.example/share","name":"report.pdf","text":null}]"#.into();
+        assert!(sent_files_match(&sent, &outgoing, None));
+        assert!(!sent_files_match(&sent, &outgoing, Some("other-thread")));
+        sent.body_html = "Here".into();
+        assert!(!sent_files_match(&sent, &outgoing, None));
+        outgoing.draft = Draft::plain("Here");
+        outgoing.files[0].reference.attachment_id = "other".into();
+        assert!(!sent_files_match(&sent, &outgoing, None));
+        outgoing.files[0].reference.content_url = "https://files.example/share".into();
+        assert!(sent_files_match(&sent, &outgoing, None));
+        outgoing.files.push(outgoing.files[0].clone());
+        assert!(!sent_files_match(&sent, &outgoing, None));
     }
 
     #[test]

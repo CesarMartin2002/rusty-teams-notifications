@@ -7,27 +7,34 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{
+    Icon, Selectable as _, Sizable as _, WindowExt as _, h_flex, tooltip::Tooltip, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{
     ChannelNotificationLevel, ChannelNotifications, ChannelRecord, MessageImportance, SidebarTeam,
     Store,
 };
-use teams_core::{ChatSection, team_avatar_key};
+use teams_core::{ChatSection, FolderSort, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
-use super::avatar::{spec_avatar, team_avatar, with_presence};
+use super::avatar::{collect_missing_faces, spec_avatar, team_avatar, with_presence};
 use super::channel_menu::channel_menu;
 use super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::create_channel_dialog::open_create_channel_dialog;
 use super::last_views::LastViews;
+use super::leave_team_dialog::confirm_leave_team;
 use super::profile_card::previews_profile;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::section_dialog::{SectionNameTarget, open_section_name_dialog};
-use super::shortcuts::{COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label};
+use super::section_icon::section_icon_picture;
+use super::shortcuts::{
+    COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label, with_current_keys,
+};
 use super::widgets::{
-    count_badge, icon, menu_hint_row, menu_icon, page_header, symbol, unread_marker,
+    count_badge, icon, menu_hint_row, menu_icon, page_header, page_header_with_note, symbol,
+    unread_marker,
 };
 use crate::agents::AgentsPanel;
 use crate::app_state::{AppEvent, AppState, QuickView, Selection};
@@ -35,19 +42,20 @@ use crate::channel_filter::ChannelFilter;
 use crate::channel_menu::{MenuEntry, TeamMenuItem, TeamMenuState, team_menu_entries};
 use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_filter::{ChatFilter, ChatFilterPill, filtered_sections, has_no_matches};
-use crate::data::{AvatarState, Directory, is_pending_folder};
+use crate::data::{AvatarState, Directory, FAVORITES_PLACEHOLDER_ID, is_pending_folder};
 use crate::format;
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
+use crate::quick_view_display::QuickViewDisplay;
 use crate::settings_section::SettingsSection;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
     SectionInput, SectionKind, Step, build_sections, channel_badge, channel_hoisted,
     channel_name_style, channel_shown, channel_shows_unread, chat_name_style, deleted_chat_preview,
     empty_folder_hint, older_chats_trigger_resets, step_id, step_id_from_removed, team_badge,
-    team_channel_rows, team_hoisted, team_name_style, visible_channel_ids, visible_chat_ids,
-    wants_older_chats,
+    team_channel_rows, team_hoisted, team_name_style, teams_badge, teams_have_unread,
+    visible_channel_ids, visible_chat_ids, wants_older_chats,
 };
 use crate::theme;
 use app_ui_kit::render::elements::{emoji_label, emoji_text};
@@ -56,6 +64,9 @@ use gpui_kit::component::input::InputState;
 pub(crate) mod channel_filter_bar;
 mod chat_drop;
 pub mod chat_filter_bar;
+pub mod sync_line;
+
+use sync_line::SyncDisplay;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
@@ -66,13 +77,17 @@ const PROPOSAL_DOT_SIZE: f32 = 8.;
 const PINNED_CHANNEL_HEIGHT: f32 = 48.;
 const SECTION_HEIGHT: f32 = 30.;
 const SECTION_GAP: f32 = 4.;
+/// Teams draws it a little over half as tall as the avatars of the rows.
+const SECTION_ICON_SIZE: f32 = 20.;
 const QUICK_VIEWS_SECTION_ID: &str = "quick-views";
+pub const TEAMS_SECTION_ID: &str = "teams-and-channels";
 const QUICK_ROW_HEIGHT: f32 = 32.;
 const QUICK_ICON_SIZE: f32 = 18.;
-const QUICK_VIEWS: [(QuickView, &str); 3] = [
+const QUICK_VIEWS: [(QuickView, &str); 4] = [
     (QuickView::Mentions, "alternate_email"),
     (QuickView::Drafts, "edit_note"),
     (QuickView::Saved, "bookmark"),
+    (QuickView::Reminders, "alarm"),
 ];
 
 fn quick_view_button_id(view: QuickView) -> SharedString {
@@ -93,12 +108,14 @@ const CHANNEL_ROW_HEIGHT: f32 = 32.;
 const TEAM_ICON_SIZE: f32 = 20.;
 const TEAM_ICON_RADIUS: f32 = 4.;
 const CHANNEL_INDENT: f32 = 60.;
+pub const TEAM_ROW_TAG: &str = "sidebar/team-row";
 pub const CHANNEL_ROW_TAG: &str = "sidebar/channel-row";
 pub const SEE_ALL_CHANNELS_TAG: &str = "sidebar/see-all-channels";
 const PRIVATE_MEMBERSHIP: &str = "private";
 const REVEAL_ROW_HEIGHT: f32 = 32.;
 const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
-const NEW_ITEMS_BUTTON_WIDTH: f32 = 20.;
+pub const NEW_ITEMS_TAG: &str = "chat-list-new-items";
+const NEW_ITEMS_BUTTON_WIDTH: f32 = 24.;
 const NOTIFICATION_ICON_SIZE: f32 = 13.;
 const MENTION_ICON_SIZE: f32 = 15.;
 const IMPORTANCE_MARKER_SIZE: f32 = 16.;
@@ -170,10 +187,29 @@ pub fn channel_row_selector(channel_id: &str) -> String {
     format!("channel-row/{channel_id}")
 }
 
+/// Whether the event changes the picture of a section's org emoji: it came in, or it can be fetched
+/// now that the engine is there.
+fn updates_section_icons(event: &AppEvent, directory: &Directory) -> bool {
+    let mut icons = directory
+        .folders
+        .iter()
+        .filter_map(|folder| chatsvc::custom_emoji(folder.emoji.as_deref()?));
+    match event {
+        AppEvent::EngineReady => icons.next().is_some(),
+        AppEvent::Images(urls) => icons.any(|emoji| urls.contains(&emoji.image_url())),
+        _ => false,
+    }
+}
+
+pub fn section_header_selector(section_id: &str) -> String {
+    format!("section-header/{section_id}")
+}
+
 #[derive(Clone)]
 struct DraggedChat {
     id: String,
     title: String,
+    folder_id: Option<String>,
 }
 
 struct DragGhost {
@@ -189,7 +225,7 @@ impl Render for DragGhost {
             .bg(theme::surface_raised())
             .border_1()
             .border_color(theme::accent())
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text())
             .child(self.title.clone())
     }
@@ -199,12 +235,25 @@ impl Render for DragGhost {
 struct SectionMenuTarget {
     id: String,
     name: String,
+    emoji: Option<String>,
     user_created: bool,
     previous_id: Option<String>,
     next_id: Option<String>,
     movable: bool,
+    sort: Option<FolderSort>,
+    unread_only: Option<bool>,
     read_only: bool,
 }
+
+const SECTION_SORTS: [(&str, FolderSort); 2] = [
+    ("sidebar.sort_custom", FolderSort::Custom),
+    ("sidebar.sort_most_recent", FolderSort::MostRecent),
+];
+
+const SECTION_VIEWS: [(&str, bool); 2] = [
+    ("sidebar.view_all", false),
+    ("sidebar.view_unread_only", true),
+];
 
 fn section_menu_targets(
     sections: &[Section],
@@ -218,12 +267,31 @@ fn section_menu_targets(
         .filter(|folder_id| !is_pending_folder(folder_id))
         .collect();
     let movable = |section: &Section| movable_ids.contains(section.id.as_str());
+    let sort = |section: &Section| {
+        matches!(section.kind, SectionKind::Favorites | SectionKind::Folder)
+            .then(|| {
+                directory
+                    .folders
+                    .iter()
+                    .find(|folder| folder.id == section.id)
+                    .map(|folder| folder.sort)
+            })
+            .flatten()
+            .filter(|_| movable(section) && section.id != FAVORITES_PLACEHOLDER_ID)
+    };
+    let unread_only = |section: &Section| {
+        (section.kind != SectionKind::Muted
+            && movable(section)
+            && section.id != FAVORITES_PLACEHOLDER_ID)
+            .then_some(section.unread_only)
+    };
     sections
         .iter()
         .enumerate()
         .map(|(index, section)| SectionMenuTarget {
             id: section.id.clone(),
             name: section.name.clone(),
+            emoji: section.emoji.clone(),
             user_created: section.kind == SectionKind::Folder && movable(section),
             previous_id: sections[..index]
                 .iter()
@@ -235,6 +303,8 @@ fn section_menu_targets(
                 .find(|other| movable(other))
                 .map(|other| other.id.clone()),
             movable: movable(section),
+            sort: sort(section),
+            unread_only: unread_only(section),
             read_only,
         })
         .collect()
@@ -248,6 +318,35 @@ fn drop_target(section: &Section) -> Option<Option<String>> {
         matches!(section.kind, SectionKind::Favorites | SectionKind::Folder)
             .then(|| section.id.clone()),
     )
+}
+
+fn quick_view_menu(
+    popup: PopupMenu,
+    state: &Entity<AppState>,
+    view: QuickView,
+    cx: &App,
+) -> PopupMenu {
+    let current = state.read(cx).quick_view_displays.of(view);
+    let item = |display: QuickViewDisplay| {
+        let state = state.clone();
+        PopupMenuItem::new(display.label()).on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| {
+                state.set_quick_view_display(view, display, cx)
+            })
+        })
+    };
+    let shown = view
+        .displays()
+        .iter()
+        .copied()
+        .filter(|display| *display != QuickViewDisplay::Hidden);
+    shown
+        .fold(
+            popup.label(tr("sidebar.show_quick_view")),
+            |popup, display| popup.item(item(display).checked(display == current)),
+        )
+        .separator()
+        .item(item(QuickViewDisplay::Hidden))
 }
 
 fn new_section_item(state: &Entity<AppState>, read_only: bool) -> PopupMenuItem {
@@ -274,6 +373,18 @@ fn lists_channels(tab: SidebarTab, state: &AppState) -> bool {
         SidebarTab::Chats => state.combined_chat_view(),
         _ => false,
     }
+}
+
+/// The filter button above a list. The same kind of button as its neighbours, so that they
+/// all react to the pointer alike.
+fn filter_button(id: &'static str, glyph: IconName, active: bool, label: String) -> Button {
+    Button::new(id)
+        .icon(Icon::new(glyph).when(active, |icon| icon.text_color(theme::accent_text())))
+        .ghost()
+        .size(px(NEW_CHAT_BUTTON_SIZE))
+        .rounded(px(8.))
+        .selected(active)
+        .accessibility_label(label)
 }
 
 fn list_menu_button(id: &'static str) -> Button {
@@ -361,11 +472,47 @@ fn section_menu(
     target: &SectionMenuTarget,
 ) -> PopupMenu {
     let mut popup = popup;
+    if let Some(current) = target.unread_only {
+        popup = SECTION_VIEWS
+            .iter()
+            .fold(popup.label(tr("sidebar.view")), |popup, (label, view)| {
+                let (state, folder_id, view) = (state.clone(), target.id.clone(), *view);
+                popup.item(
+                    PopupMenuItem::new(tr(label))
+                        .checked(view == current)
+                        .disabled(target.read_only)
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |state, cx| {
+                                state.show_section_unread_only(&folder_id, view, cx)
+                            });
+                        }),
+                )
+            })
+            .separator();
+    }
+    if let Some(current) = target.sort {
+        popup = SECTION_SORTS
+            .iter()
+            .fold(popup.label(tr("sidebar.sort")), |popup, (label, sort)| {
+                let (sort_state, folder_id, sort) = (state.clone(), target.id.clone(), *sort);
+                popup.item(
+                    PopupMenuItem::new(tr(label))
+                        .checked(sort == current)
+                        .disabled(target.read_only)
+                        .on_click(move |_, _, cx| {
+                            sort_state
+                                .update(cx, |state, cx| state.sort_section(&folder_id, sort, cx));
+                        }),
+                )
+            })
+            .separator();
+    }
     if target.user_created {
         let rename_state = state.clone();
         let rename_target = SectionNameTarget::Rename {
             folder_id: target.id.clone(),
             name: target.name.clone(),
+            emoji: target.emoji.clone(),
         };
         popup = popup.item(
             PopupMenuItem::new(tr("sidebar.rename_section"))
@@ -494,6 +641,7 @@ pub struct SidebarView {
     filter_subscription: Option<Subscription>,
     last_views: LastViews,
     chat_drop: Option<chat_drop::ChatDropSpot>,
+    sync: SyncDisplay,
     _activity_observation: Subscription,
     _subscription: Subscription,
     _agent_observation: Option<Subscription>,
@@ -521,7 +669,7 @@ fn local_preview_row(preview: &LocalPreview, color: Hsla) -> Div {
         .overflow_hidden()
         .gap(px(4.))
         .items_center()
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .text_color(color);
     match preview {
         LocalPreview::Draft(text) => row
@@ -565,6 +713,9 @@ impl SidebarView {
             {
                 this.open_tab(SidebarTab::Chats, cx);
             }
+            if matches!(event, AppEvent::SyncProgress) {
+                this.follow_sync(cx);
+            }
             if matches!(event, AppEvent::Selection) {
                 if let Some(selection) = &state.read(cx).selection {
                     this.last_views.remember(selection);
@@ -574,10 +725,18 @@ impl SidebarView {
                 }
                 this.expand_team_of_selection(cx);
             }
-            if matches!(
-                event,
-                AppEvent::Sidebar | AppEvent::Directory | AppEvent::Typing | AppEvent::Refresh
-            ) {
+            let changes_sections = match event {
+                AppEvent::Sidebar | AppEvent::Directory | AppEvent::Typing | AppEvent::Refresh => {
+                    true
+                }
+                // Only a section that lists unread chats depends on the open chat and the drafts.
+                AppEvent::Selection | AppEvent::LocalPreviews => {
+                    let folders = &state.read(cx).directory.folders;
+                    folders.iter().any(|folder| folder.unread_only)
+                }
+                _ => false,
+            };
+            if changes_sections {
                 this.sections_cache.borrow_mut().take();
             }
             if matches!(
@@ -589,10 +748,13 @@ impl SidebarView {
                     | AppEvent::Directory
                     | AppEvent::Typing
                     | AppEvent::LocalPreviews
+                    | AppEvent::StoredDrafts
                     | AppEvent::Saved
+                    | AppEvent::Reminders
                     | AppEvent::Pins(_)
                     | AppEvent::Refresh
-            ) {
+            ) || updates_section_icons(event, &state.read(cx).directory)
+            {
                 cx.notify();
             }
         });
@@ -623,6 +785,7 @@ impl SidebarView {
                 cx.notify();
             }
         });
+        let sync_progress = state.read(cx).sync_progress;
         SidebarView {
             state,
             tab,
@@ -647,6 +810,10 @@ impl SidebarView {
             filter_subscription: None,
             last_views: LastViews::default(),
             chat_drop: None,
+            sync: SyncDisplay {
+                shown: sync_progress,
+                fading: None,
+            },
             _activity_observation: activity_observation,
             _subscription: subscription,
             _agent_observation: agent_observation,
@@ -728,6 +895,8 @@ impl SidebarView {
         if !self.tab_available(tab, cx) {
             return;
         }
+        self.state
+            .update(cx, |state, cx| state.close_search_page(cx));
         let changed = self.tab != tab;
         self.tab = tab;
         if changed {
@@ -760,6 +929,9 @@ impl SidebarView {
     fn restore_last_view(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         if tab == SidebarTab::Chats && state.combined_chat_view() && state.selection.is_some() {
+            return;
+        }
+        if tab == SidebarTab::Chats && state.new_chat && state.selection.is_none() {
             return;
         }
         let first_channel_id = self.first_channel_id(cx);
@@ -816,7 +988,10 @@ impl SidebarView {
         let mut ids = visible_chat_ids(&sections);
         let filtered_teams;
         let expanded = HashSet::new();
-        if let Some(filter) = self.combined_channel_filter(cx) {
+        if let Some(filter) = self
+            .combined_channel_filter(cx)
+            .filter(|_| !self.teams_section_collapsed(cx))
+        {
             let mut input = self.channel_order_input(state, current);
             input.pinned_ids = &[];
             if filter.is_active() {
@@ -922,7 +1097,13 @@ impl SidebarView {
             .cursor_pointer()
             .when(active, |button| button.bg(theme::popup_hover()))
             .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(|window, cx| Tooltip::new(tr("sidebar.new_chat_shortcut")).build(window, cx))
+            .tooltip(|window, cx| {
+                Tooltip::new(with_current_keys(
+                    tr_shortcut("sidebar.new_chat_shortcut"),
+                    "New chat",
+                ))
+                .build(window, cx)
+            })
             .child(icon(IconName::Pencil, 16., theme::text_soft()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.state.update(cx, |state, cx| state.start_new_chat(cx));
@@ -933,7 +1114,8 @@ impl SidebarView {
     fn new_items_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
         let read_only = self.state.read(cx).mode.read_only;
-        Button::new("chat-list-new-items")
+        Button::new(NEW_ITEMS_TAG)
+            .debug_selector(|| NEW_ITEMS_TAG.into())
             .icon(IconName::ChevronDown)
             .ghost()
             .w(px(NEW_ITEMS_BUTTON_WIDTH))
@@ -993,7 +1175,10 @@ impl SidebarView {
     /// Collapses every section and team of the open list.
     pub fn collapse_list(&mut self, cx: &mut Context<Self>) {
         if self.tab == SidebarTab::Chats {
-            let section_ids = self.section_ids.borrow().clone();
+            let mut section_ids = self.section_ids.borrow().clone();
+            if lists_channels(self.tab, self.state.read(cx)) {
+                section_ids.push(TEAMS_SECTION_ID.to_owned());
+            }
             self.state
                 .update(cx, |state, cx| state.collapse_sections(&section_ids, cx));
         }
@@ -1032,14 +1217,14 @@ impl SidebarView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .text_color(theme::text())
                             .child(tr("sidebar.new_chat")),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.5))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(tr("sidebar.draft")),
                     ),
@@ -1061,6 +1246,7 @@ impl SidebarView {
         let menu_state = self.state.clone();
         h_flex()
             .id(SharedString::from(format!("section-{}", section.id)))
+            .debug_selector(|| section_header_selector(&section.id))
             .h(px(SECTION_HEIGHT))
             .mt(px(SECTION_GAP))
             .mx(px(6.))
@@ -1079,6 +1265,10 @@ impl SidebarView {
                             .border_color(theme::accent())
                     })
                     .on_drop(cx.listener(move |this, dragged: &DraggedChat, _, cx| {
+                        // Already in this section: moving would only push it to the end of the order.
+                        if dragged.folder_id == drop_target {
+                            return;
+                        }
                         let target = drop_target.clone();
                         this.state.update(cx, |state, cx| {
                             state.move_chat(&dragged.id, target.as_deref(), cx)
@@ -1094,12 +1284,17 @@ impl SidebarView {
                 12.,
                 theme::text_muted(),
             ))
+            .children(section_icon_picture(
+                section.emoji.as_deref(),
+                SECTION_ICON_SIZE,
+                &self.state.read(cx).directory,
+            ))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_soft())
                     .child(emoji_label(
@@ -1120,45 +1315,38 @@ impl SidebarView {
             .context_menu(move |popup, _, _| section_menu(popup, &menu_state, &menu))
     }
 
-    fn quick_views_section(&self, cx: &mut Context<Self>) -> (Div, f32) {
-        let (collapsed, open_view) = {
-            let state = self.state.read(cx);
-            (
-                state.collapsed.contains(QUICK_VIEWS_SECTION_ID),
-                state.quick_view,
-            )
-        };
-        let mut header = h_flex()
-            .id(QUICK_VIEWS_SECTION_ID)
-            .h(px(SECTION_HEIGHT))
-            .flex_none()
-            .mt(px(SECTION_GAP))
-            .mx(px(6.))
-            .px(px(10.))
-            .gap(px(6.))
-            .items_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .hover(|header| header.bg(theme::row_hover()))
-            .child(icon(
-                if collapsed {
-                    IconName::ChevronRight
-                } else {
-                    IconName::ChevronDown
-                },
-                12.,
-                theme::text_muted(),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_soft())
-                    .child(tr("sidebar.quick_views")),
-            );
+    /// `None` while the user hides every quick view.
+    fn quick_views_section(&self, cx: &mut Context<Self>) -> Option<(Div, f32)> {
+        let activity = self.activity_panel.read(cx).activity();
+        let unread_mention = activity
+            .read(cx)
+            .feed()
+            .unread_entries()
+            .any(|entry| entry.kind == crate::activity::feed::Kind::Mention);
+        let state = self.state.read(cx);
+        let collapsed = state.collapsed.contains(QUICK_VIEWS_SECTION_ID);
+        let open_view = state.quick_view;
+        let views: Vec<_> = QUICK_VIEWS
+            .into_iter()
+            // Teams lists Reminders only once there is one.
+            .filter(|(view, _)| *view != QuickView::Reminders || !state.reminders.is_empty())
+            .filter(|(view, _)| {
+                let unread = *view == QuickView::Mentions && unread_mention;
+                let open = open_view == Some(*view);
+                state.quick_view_displays.shows(*view, unread, open)
+            })
+            .collect();
+        if views.is_empty() {
+            return None;
+        }
+        let mut header = section_head(
+            QUICK_VIEWS_SECTION_ID,
+            tr("sidebar.quick_views"),
+            collapsed,
+            theme::text_soft(),
+        );
         if collapsed {
-            for (view, glyph) in QUICK_VIEWS {
+            for (view, glyph) in views.iter().copied() {
                 header =
                     header.child(self.quick_view_shortcut(view, glyph, open_view == Some(view)));
             }
@@ -1171,13 +1359,13 @@ impl SidebarView {
         let mut section = v_flex().w_full().child(header);
         let mut height = SECTION_GAP + SECTION_HEIGHT;
         if !collapsed {
-            for (view, glyph) in QUICK_VIEWS {
+            for (view, glyph) in views.iter().copied() {
                 section =
                     section.child(self.quick_view_row(view, glyph, open_view == Some(view), cx));
                 height += QUICK_ROW_HEIGHT;
             }
         }
-        (section, height)
+        Some((section, height))
     }
 
     fn quick_view_shortcut(
@@ -1211,7 +1399,12 @@ impl SidebarView {
         glyph: &'static str,
         selected: bool,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement {
+        let menu_state = self.state.clone();
+        let due = match view {
+            QuickView::Reminders => (self.state.read(cx).reminders).due_count(chrono::Utc::now()),
+            _ => 0,
+        };
         h_flex()
             .id(quick_view_button_id(view))
             .debug_selector(move || quick_view_selector(view))
@@ -1228,19 +1421,24 @@ impl SidebarView {
             .child(symbol(glyph, QUICK_ICON_SIZE, theme::text_soft()))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .flex_1()
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(view.title()),
             )
+            .when(due > 0, |row| row.child(count_badge(due as u32, false)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.state
                     .update(cx, |state, cx| state.open_quick_view(view, cx));
             }))
+            .context_menu(move |popup, _, cx| quick_view_menu(popup, &menu_state, view, cx))
     }
 
     fn see_more_row(&self, section: &Section, cx: &mut Context<Self>) -> impl IntoElement {
         let toggle_id = section.id.clone();
-        let label = if section.hidden_count > 0 {
+        let label = if section.hidden_count > 0 && section.unread_only {
+            tr("sidebar.see_read")
+        } else if section.hidden_count > 0 {
             let mut args = HashMap::new();
             args.insert("count".to_owned(), section.hidden_count.to_string());
             tr_args("sidebar.see_more", &args)
@@ -1256,7 +1454,7 @@ impl SidebarView {
             .items_center()
             .rounded(px(6.))
             .cursor_pointer()
-            .text_size(px(12.5))
+            .text_size(theme::text_small())
             .text_color(theme::accent_text())
             .hover(|row| row.bg(theme::row_hover()))
             .child(label)
@@ -1317,7 +1515,7 @@ impl SidebarView {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .font_weight(name_weight(name_style))
             .text_color(name_color(name_style))
             .child(emoji_label(
@@ -1330,7 +1528,7 @@ impl SidebarView {
             .flex_none()
             .gap(px(4.))
             .items_center()
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(if unread {
                 theme::accent_text()
             } else {
@@ -1386,7 +1584,7 @@ impl SidebarView {
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
-                        .text_size(px(12.5))
+                        .text_size(theme::text_small())
                         .text_color(theme::accent_text())
                         .child(div().truncate().child(proposal_label(agent))),
                 ),
@@ -1398,7 +1596,7 @@ impl SidebarView {
                         .overflow_hidden()
                         .gap(px(4.))
                         .items_center()
-                        .text_size(px(12.5))
+                        .text_size(theme::text_small())
                         .when(italic, |preview| preview.italic())
                         .text_color(preview_color)
                         .child(div().truncate().child(emoji_text(text)))
@@ -1426,6 +1624,7 @@ impl SidebarView {
         let dragged = DraggedChat {
             id: item.id.clone(),
             title: item.title.clone(),
+            folder_id: item.folder_id.clone(),
         };
         let reorder_folder = chat_drop::reorder_folder(item);
         let target = ChatMenuTarget {
@@ -1478,7 +1677,7 @@ impl SidebarView {
                 cx.new(|_| DragGhost { title })
             })
             .when_some(reorder_folder, |row, folder_id| {
-                Self::with_chat_drop_zone(row, &item.id, folder_id, cx)
+                Self::with_chat_drop_zone(row, item, folder_id, cx)
             })
             .child(avatar)
             .child(lines)
@@ -1507,12 +1706,14 @@ impl SidebarView {
         let state = self.state.read(cx);
         let now = Utc::now();
         let offset = app_base::format::Zone::Local;
+        let kept_when_read = state.chats_kept_when_read();
         let input = SectionInput {
             chats: &state.sidebar.chats,
             teams: &state.sidebar.teams,
             directory: &state.directory,
             collapsed: &state.collapsed,
             expanded_lists: &state.expanded_lists,
+            kept_when_read: &kept_when_read,
             typing: &state.typing,
             now,
             offset,
@@ -1612,10 +1813,24 @@ impl SidebarView {
             list = list.child(self.draft_row());
             y += ROW_HEIGHT;
         }
-        if !self.chat_filter.is_active() {
-            let (quick_views, quick_height) = self.quick_views_section(cx);
+        if !self.chat_filter.is_active()
+            && let Some((quick_views, quick_height)) = self.quick_views_section(cx)
+        {
             list = list.child(quick_views);
             y += quick_height;
+        }
+        let org_icons: Vec<String> = sections
+            .iter()
+            .filter_map(|section| section.emoji.clone())
+            .filter(|key| chatsvc::custom_emoji(key).is_some())
+            .collect();
+        if !org_icons.is_empty() {
+            let app = self.state.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.request_custom_emoji_images(&org_icons, cx)
+                })
+            });
         }
         let presence_now = std::time::Instant::now();
         let header_height = SECTION_GAP + SECTION_HEIGHT;
@@ -1703,7 +1918,10 @@ impl SidebarView {
                     y += row_height;
                 }
             }
-            if section.kind == SectionKind::Others {
+            // A list of unread chats is short: its end says nothing about how far the user scrolled.
+            if section.kind == SectionKind::Others
+                && (!section.unread_only || section.list_expanded)
+            {
                 others_end = Some(y);
             }
             if section.hidden_count > 0 || section.list_expanded {
@@ -1725,7 +1943,7 @@ impl SidebarView {
                             .h(px(HINT_HEIGHT))
                             .flex()
                             .items_center()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .italic()
                             .text_color(theme::text_faint())
                             .child(empty_folder_hint()),
@@ -1763,7 +1981,7 @@ impl SidebarView {
                     .h(px(SEE_MORE_HEIGHT))
                     .flex()
                     .items_center()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .italic()
                     .text_color(theme::text_faint())
                     .child(tr("sidebar.loading_older")),
@@ -1875,7 +2093,7 @@ impl SidebarView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.5))
+                                    .text_size(theme::text_label())
                                     .font_weight(name_weight(name_style))
                                     .text_color(name_color(name_style))
                                     .child(emoji_label(
@@ -1888,7 +2106,7 @@ impl SidebarView {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(11.))
+                                    .text_size(theme::text_caption())
                                     .text_color(if unread {
                                         theme::accent_text()
                                     } else {
@@ -1909,7 +2127,7 @@ impl SidebarView {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(team.name.clone()),
                                 )
@@ -1919,8 +2137,10 @@ impl SidebarView {
             )
             .when(live, |row| row.child(live_camera()))
             .on_click(move |_, _, cx| {
-                let selection = selection.clone();
-                state.update(cx, |state, cx| state.select(selection, cx));
+                let channel_id = selection.conversation_id();
+                state.update(cx, |state, cx| {
+                    state.select_channel_from_sidebar(channel_id, cx)
+                });
             })
             .context_menu(move |popup, window, cx| {
                 channel_menu(
@@ -1935,6 +2155,38 @@ impl SidebarView {
             .into_any_element()
     }
 
+    /// The channels in the chat list, all closed at once. A filter looks into them anyway.
+    fn teams_section_collapsed(&self, cx: &App) -> bool {
+        !self.chat_filter.is_active() && self.state.read(cx).collapsed.contains(TEAMS_SECTION_ID)
+    }
+
+    /// Closed, it tells what the rows of closed teams would tell.
+    fn teams_section_header(
+        &self,
+        teams: &[SidebarTeam],
+        live: bool,
+        collapsed: bool,
+    ) -> impl IntoElement {
+        let badge = teams_badge(teams).filter(|_| collapsed);
+        let color = if collapsed && teams_have_unread(teams) {
+            theme::text()
+        } else {
+            theme::text_soft()
+        };
+        let state = self.state.clone();
+        section_head(
+            TEAMS_SECTION_ID,
+            tr("settings.notifications.teams_channels"),
+            collapsed,
+            color,
+        )
+        .children(badge.map(mention_badge))
+        .when(live, |header| header.child(live_camera()))
+        .on_click(move |_, _, cx| {
+            state.update(cx, |state, cx| state.toggle_collapsed(TEAMS_SECTION_ID, cx))
+        })
+    }
+
     fn plain_header(&self, label: impl Into<SharedString>, live: bool) -> impl IntoElement {
         div()
             .h(px(SECTION_HEIGHT))
@@ -1942,7 +2194,7 @@ impl SidebarView {
             .px(px(16.))
             .flex()
             .items_center()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
             .child(div().flex_1().min_w_0().truncate().child(label.into()))
@@ -1989,9 +2241,11 @@ impl SidebarView {
             let team_menu_flags = TeamMenuState {
                 hidden: entry.hidden,
                 can_add_channel: entry.rights.add_channel,
+                can_leave: entry.rights.leave,
             };
             h_flex()
                 .id(SharedString::from(format!("team-{team_id}")))
+                .debug_selector(|| TEAM_ROW_TAG.into())
                 .mx(px(6.))
                 .h(px(TEAM_ROW_HEIGHT))
                 .flex_none()
@@ -2022,7 +2276,7 @@ impl SidebarView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.5))
+                        .text_size(theme::text_label())
                         .font_weight(name_weight(name_style))
                         .text_color(name_color(name_style))
                         .child(emoji_label(
@@ -2124,7 +2378,7 @@ impl SidebarView {
             .rounded(px(8.))
             .cursor_pointer()
             .hover(|row| row.bg(theme::row_hover()))
-            .text_size(px(13.5))
+            .text_size(theme::text_label())
             .text_color(theme::accent_text())
             .child(if open {
                 tr("sidebar.see_fewer_channels")
@@ -2165,7 +2419,7 @@ impl SidebarView {
             ))
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(label),
             )
@@ -2211,7 +2465,7 @@ impl SidebarView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.5))
+                            .text_size(theme::text_label())
                             .font_weight(name_weight(name_style))
                             .text_color(name_color(name_style))
                             .child(emoji_label(
@@ -2232,15 +2486,17 @@ impl SidebarView {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
                     .child(channel_activity(channel)),
             )
             .children(badge.map(mention_badge))
             .when(live, |row| row.child(live_camera()))
             .on_click(move |_, _, cx| {
-                let selection = selection.clone();
-                state.update(cx, |state, cx| state.select(selection, cx));
+                let channel_id = selection.conversation_id();
+                state.update(cx, |state, cx| {
+                    state.select_channel_from_sidebar(channel_id, cx)
+                });
             })
             .context_menu(move |popup, window, cx| {
                 channel_menu(
@@ -2299,6 +2555,7 @@ impl SidebarView {
     ) -> bool {
         let view = cx.entity();
         let filtering = filter.is_active();
+        let collapsed = combined && self.teams_section_collapsed(cx);
         let mut team_keys = Vec::new();
         let has_teams = {
             let state = self.state.read(cx);
@@ -2381,8 +2638,18 @@ impl SidebarView {
                     .iter()
                     .flat_map(|team| &team.channels)
                     .any(|channel| state.running_meeting(&channel.id).is_some());
-                self.plain_header(tr("settings.notifications.teams_channels"), live)
+                // Alone in its tab, or filtered, the list has nothing to close.
+                if combined && !self.chat_filter.is_active() {
+                    self.teams_section_header(teams, live, collapsed)
+                        .into_any_element()
+                } else {
+                    self.plain_header(tr("settings.notifications.teams_channels"), live)
+                        .into_any_element()
+                }
             });
+            if collapsed {
+                return !teams.is_empty();
+            }
             let hidden_teams: Vec<&SidebarTeam> =
                 teams.iter().filter(|entry| entry.hidden).collect();
             for entry in teams
@@ -2438,6 +2705,42 @@ impl SidebarView {
         self.request_lazy_data(team_keys, Vec::new(), cx);
         has_teams
     }
+}
+
+/// The header of a section that is no chat folder: nothing can be dropped on it.
+fn section_head(id: &'static str, label: String, collapsed: bool, color: Hsla) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .debug_selector(|| section_header_selector(id))
+        .h(px(SECTION_HEIGHT))
+        .flex_none()
+        .mt(px(SECTION_GAP))
+        .mx(px(6.))
+        .px(px(10.))
+        .gap(px(6.))
+        .items_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|header| header.bg(theme::row_hover()))
+        .child(icon(
+            if collapsed {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            },
+            12.,
+            theme::text_muted(),
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(theme::text_small())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(label),
+        )
 }
 
 fn name_weight(style: NameStyle) -> FontWeight {
@@ -2512,14 +2815,19 @@ fn team_menu(
                     TeamMenuItem::Hide => IconName::EyeOff,
                     TeamMenuItem::ManageTeam => IconName::Settings,
                     TeamMenuItem::CopyLink => IconName::Link,
+                    TeamMenuItem::Leave => IconName::LogOut,
                 }))
                 .on_click(move |_, window, cx| {
                     if item == TeamMenuItem::AddChannel {
                         open_create_channel_dialog(action_state.clone(), &action_id, window, cx);
                         return;
                     }
+                    if item == TeamMenuItem::Leave {
+                        confirm_leave_team(action_state.clone(), &action_id, window, cx);
+                        return;
+                    }
                     action_state.update(cx, |state, cx| match item {
-                        TeamMenuItem::AddChannel => {}
+                        TeamMenuItem::AddChannel | TeamMenuItem::Leave => {}
                         TeamMenuItem::Show => state.set_team_shown(&action_id, true, cx),
                         TeamMenuItem::Hide => state.set_team_shown(&action_id, false, cx),
                         TeamMenuItem::ManageTeam => state.open_manage_team(&action_id, cx),
@@ -2586,31 +2894,6 @@ fn channel_activity(channel: &ChannelRecord) -> String {
             )
         })
         .unwrap_or_default()
-}
-
-fn collect_missing_faces(spec: &AvatarSpec, directory: &Directory, faces: &mut Vec<String>) {
-    match spec {
-        AvatarSpec::Single(face) | AvatarSpec::Bot(face) => {
-            if let Some(user_id) = face.user_id.as_deref()
-                && directory.needs_avatar(user_id)
-            {
-                faces.push(user_id.to_owned());
-            }
-        }
-        AvatarSpec::Pair(first, second) => {
-            if let Some(user_id) = first.user_id.as_deref()
-                && directory.needs_avatar(user_id)
-            {
-                faces.push(user_id.to_owned());
-            }
-            if let Some(user_id) = second.user_id.as_deref()
-                && directory.needs_avatar(user_id)
-            {
-                faces.push(user_id.to_owned());
-            }
-        }
-        AvatarSpec::Meeting | AvatarSpec::Muted => {}
-    }
 }
 
 fn with_spacer(list: Div, skipped_height: &mut f32) -> Div {
@@ -2681,6 +2964,10 @@ impl ChannelWindow {
     }
 }
 
+/// The changes that belong to no chat.
+const OWN_STATUS: &str = "";
+const STATUS_CARD_MARGIN: f32 = 8.;
+
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.forget_ended_chat_drop(cx);
@@ -2695,12 +2982,14 @@ impl Render for SidebarView {
             },
             SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
         };
+        let (sync_note, sync_line) = self.sync_parts(cx).unzip();
         let header = match self.tab {
             SidebarTab::Chats => Some(
                 v_flex()
+                    .relative()
                     .flex_none()
                     .child(
-                        page_header(&self.tab.title())
+                        page_header_with_note(&self.tab.title(), sync_note)
                             .child(self.chat_list_menu_button(cx))
                             .child(self.filter_toggle_button(cx))
                             .child(
@@ -2710,7 +2999,8 @@ impl Render for SidebarView {
                                     .child(self.new_items_button(cx)),
                             ),
                     )
-                    .child(self.filter_bar(cx)),
+                    .child(self.filter_bar(cx))
+                    .children(sync_line),
             ),
             SidebarTab::Channels => Some(
                 v_flex()
@@ -2735,6 +3025,11 @@ impl Render for SidebarView {
             .rounded(px(10.))
             .overflow_hidden()
             .children(header)
+            .children(app_widgets::views::change_card::change_cards(
+                OWN_STATUS,
+                (STATUS_CARD_MARGIN, STATUS_CARD_MARGIN),
+                cx,
+            ))
             .child(body)
     }
 }
@@ -2743,17 +3038,24 @@ impl Render for SidebarView {
 mod tests {
     use std::collections::HashSet;
 
+    use teams_core::FolderSort;
+
     use super::{
         QUICK_VIEWS, QuickView, drop_target, parse_collapsed_teams, quick_view_button_id,
-        quick_view_selector, serialize_collapsed_teams, team_expanded,
+        quick_view_selector, section_menu_targets, serialize_collapsed_teams, team_expanded,
+        updates_section_icons,
     };
-    use crate::data::PENDING_FOLDER_PREFIX;
+    use crate::app_state::AppEvent;
+    use crate::data::{
+        Directory, FAVORITES_PLACEHOLDER_ID, FolderInfo, FolderKind, PENDING_FOLDER_PREFIX,
+    };
     use crate::sidebar_model::{Section, SectionKind};
 
     fn section(id: &str, kind: SectionKind) -> Section {
         Section {
             id: id.to_owned(),
             name: id.to_owned(),
+            emoji: None,
             kind,
             collapsed: false,
             count: 0,
@@ -2761,8 +3063,39 @@ mod tests {
             items: Vec::new(),
             hidden_count: 0,
             list_expanded: false,
+            unread_only: false,
             show_empty_hint: false,
         }
+    }
+
+    #[test]
+    fn a_section_icon_redraws_the_list_for_its_own_picture_and_the_engine() {
+        let org_emoji = "party;0-demo-abc";
+        let url = chatsvc::custom_emoji(org_emoji).unwrap().image_url();
+        let with_icon = |emoji: &str| {
+            let mut directory = Directory::default();
+            directory.folders = vec![FolderInfo {
+                id: "work".into(),
+                name: "Work".into(),
+                kind: FolderKind::UserCreated,
+                expanded: None,
+                sort: FolderSort::Custom,
+                conversation_ids: Vec::new(),
+                unread_only: false,
+                emoji: Some(emoji.into()),
+            }];
+            directory
+        };
+        let (org, standard) = (with_icon(org_emoji), with_icon("launch"));
+        let arrived = AppEvent::Images(vec!["other".into(), url]);
+        assert!(updates_section_icons(&arrived, &org));
+        assert!(!updates_section_icons(&arrived, &standard));
+        assert!(!updates_section_icons(
+            &AppEvent::Images(vec!["other".into()]),
+            &org
+        ));
+        assert!(updates_section_icons(&AppEvent::EngineReady, &org));
+        assert!(!updates_section_icons(&AppEvent::EngineReady, &standard));
     }
 
     #[test]
@@ -2777,6 +3110,96 @@ mod tests {
             drop_target(&section("recent", SectionKind::Others)),
             Some(None)
         );
+    }
+
+    #[test]
+    fn sort_is_offered_on_favorites_and_custom_sections_the_server_knows() {
+        let folder = |id: &str, kind, sort| FolderInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind,
+            expanded: None,
+            sort,
+            unread_only: false,
+            conversation_ids: Vec::new(),
+            emoji: None,
+        };
+        let pending = format!("{PENDING_FOLDER_PREFIX}1");
+        let mut directory = Directory::default();
+        directory.folders = vec![
+            folder("fav", FolderKind::Favorites, FolderSort::Custom),
+            folder("work", FolderKind::UserCreated, FolderSort::MostRecent),
+            folder(&pending, FolderKind::UserCreated, FolderSort::Custom),
+            folder("recent", FolderKind::Recent, FolderSort::MostRecent),
+        ];
+        let sections = [
+            section("fav", SectionKind::Favorites),
+            section("work", SectionKind::Folder),
+            section(&pending, SectionKind::Folder),
+            section("recent", SectionKind::Others),
+        ];
+        let sorts: Vec<Option<FolderSort>> = section_menu_targets(&sections, &directory, false)
+            .into_iter()
+            .map(|target| target.sort)
+            .collect();
+        assert_eq!(
+            sorts,
+            [
+                Some(FolderSort::Custom),
+                Some(FolderSort::MostRecent),
+                None,
+                None
+            ]
+        );
+
+        let mut placeholder = Directory::default();
+        placeholder.folders = vec![folder(
+            FAVORITES_PLACEHOLDER_ID,
+            FolderKind::Favorites,
+            FolderSort::Custom,
+        )];
+        let sections = [section(FAVORITES_PLACEHOLDER_ID, SectionKind::Favorites)];
+        assert_eq!(
+            section_menu_targets(&sections, &placeholder, false)[0].sort,
+            None
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_filter_box_follows_the_language_and_keeps_its_text(cx: &mut gpui_kit::TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+        use gpui_kit::AppContext as _;
+
+        use crate::activity_center::ActivityCenter;
+        use crate::app_state::AppState;
+        use crate::views::activity_panel::ActivityPanel;
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| gpui_kit::Empty);
+        let input = cx.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Default::default()));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let panel = cx.new(|cx| ActivityPanel::new(app.clone(), activity, cx));
+            let sidebar = cx.new(|cx| super::SidebarView::new(app, panel, None, cx));
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.toggle_filter_box(window, cx);
+                sidebar.filter_input.clone().unwrap()
+            })
+        });
+        cx.update(|window, cx| input.update(cx, |input, cx| input.set_value("mara", window, cx)));
+        let mut shown_in = |language| {
+            cx.update(|_, cx| {
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx)
+            });
+            input.read_with(cx, |input, _| {
+                assert_eq!(input.value().as_ref(), "mara");
+                input.presentation().placeholder().to_string()
+            })
+        };
+        assert_eq!(shown_in("de"), "Nach Person oder Chatname filtern");
+        assert_ne!(shown_in("en"), "Nach Person oder Chatname filtern");
     }
 
     #[test]
@@ -2810,7 +3233,12 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), QUICK_VIEWS.len());
-        for view in [QuickView::Mentions, QuickView::Drafts, QuickView::Saved] {
+        for view in [
+            QuickView::Mentions,
+            QuickView::Drafts,
+            QuickView::Saved,
+            QuickView::Reminders,
+        ] {
             assert!(ids.contains(&quick_view_button_id(view).to_string()));
             assert_eq!(quick_view_selector(view), format!("quick-view/{view:?}"));
         }

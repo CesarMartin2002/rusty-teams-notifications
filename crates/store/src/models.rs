@@ -33,6 +33,10 @@ pub struct ChatRecord {
     pub unread: bool,
     pub muted: bool,
     pub members: Vec<MemberRecord>,
+    /// Agents and bots in the chat, kept beside the people so counts, titles,
+    /// presence and read receipts only ever see people. A 1:1 bot chat keeps its
+    /// bot in `members`, as before.
+    pub bots: Vec<MemberRecord>,
     pub last_message_preview: Option<String>,
     pub last_message_sender_id: Option<String>,
     pub last_message_sender_name: Option<String>,
@@ -47,6 +51,9 @@ pub struct ChatRecord {
     pub picture_url: Option<String>,
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
+    /// Whether a message can have a thread in this chat. `None`: the source does not say, and what
+    /// is stored stays.
+    pub threaded: Option<bool>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.
@@ -79,7 +86,10 @@ pub struct FolderRecord {
     pub name: String,
     pub kind: String,
     pub expanded: bool,
+    pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,6 +116,31 @@ pub struct ChannelRecord {
     pub unread: bool,
 }
 
+/// A cached "Recording is ready" event: one finished recording of a meeting chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecording {
+    pub message_id: String,
+    /// When the recording became ready, about when it stopped.
+    pub created_at: DateTime<Utc>,
+    pub url: String,
+    pub name: Option<String>,
+    pub duration_seconds: Option<u64>,
+    /// When it began, from the cached start event of the same call.
+    pub began_at: Option<DateTime<Utc>>,
+}
+
+impl SavedRecording {
+    /// Without a start event: the ready time minus the length, or the ready time when Teams gave
+    /// no length. That is up to some minutes late, as Teams tells of it after the recording ended.
+    pub fn estimated_start(&self) -> DateTime<Utc> {
+        self.duration_seconds
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(chrono::Duration::try_seconds)
+            .and_then(|length| self.created_at.checked_sub_signed(length))
+            .unwrap_or(self.created_at)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MessageRecord {
     pub conversation_id: String,
@@ -125,6 +160,9 @@ pub struct MessageRecord {
     pub subject: Option<String>,
     pub call_event_json: Option<String>,
     pub importance: MessageImportance,
+    /// Set on a message that arrives with word that it was also sent to the chat. Not set on a
+    /// record read back: [`crate::Store::shared_reply_ids`] has them.
+    pub shared_in_main: bool,
 }
 
 impl MessageRecord {
@@ -180,6 +218,21 @@ pub struct RecentScope {
     pub after: DateTime<Utc>,
 }
 
+/// A local "Remind me" on one message. `notified` is set once the reminder has come due and shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderRecord {
+    pub conversation_id: String,
+    pub message_id: String,
+    /// The channel post a reply belongs to; `None` for chat messages and posts.
+    pub root_id: Option<String>,
+    pub author_id: Option<String>,
+    pub author_name: Option<String>,
+    pub preview: String,
+    pub remind_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub notified: bool,
+}
+
 /// The last read position of one conversation member, as chatsvc reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadHorizonRecord {
@@ -216,6 +269,7 @@ pub struct SidebarTeam {
     pub hidden: bool,
     pub rights: TeamRights,
     pub hidden_channel_ids: Vec<String>,
+    pub threaded_channel_ids: Vec<String>,
     pub notifications: HashMap<String, ChannelNotifications>,
     pub mentions: HashMap<String, ChannelMentions>,
 }
@@ -295,6 +349,7 @@ pub struct ChannelLayoutRecord {
     pub tabs: Vec<ChannelTabRecord>,
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
+    pub threaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -304,11 +359,14 @@ pub struct TeamRights {
     pub add_private_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
+    pub leave: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayoutRecord {
     pub team_id: String,
+    /// Its label forbids copying. Kept beside the table, see `copy_restriction` in the core.
+    pub copy_blocked: bool,
     pub hidden: bool,
     pub rights: TeamRights,
     pub channels: Vec<ChannelLayoutRecord>,
@@ -341,6 +399,7 @@ pub struct ImageRecord {
 pub struct SearchHit {
     pub conversation_id: String,
     pub message_id: String,
+    pub sender_id: Option<String>,
     pub sender_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub snippet: String,
@@ -459,6 +518,14 @@ pub struct AgentProposalRecord {
     pub reply_to_message_id: Option<String>,
     pub subject: Option<String>,
     pub text: String,
+    /// When Teams should send it; None sends as soon as the user accepts.
+    pub send_at: Option<DateTime<Utc>>,
+    /// The message to forward, by conversation and message id. The text is the comment to it.
+    pub forward: Option<(String, String)>,
+    /// Multi-message draft (1..=3 messages) sent one by one with typing pauses.
+    pub messages: Vec<String>,
+    pub importance: MessageImportance,
+    pub gif: Option<GifRecord>,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
@@ -467,6 +534,15 @@ pub struct AgentProposalRecord {
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,
+}
+
+/// A GIF of the picker. A message only has its address.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GifRecord {
+    pub url: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

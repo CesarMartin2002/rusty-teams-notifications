@@ -263,11 +263,15 @@ fn presence_badge(kind: PresenceKind, ring: Hsla, outer: f32) -> Option<Div> {
     )
 }
 
+const PRESENCE_SPIN_FPS: f32 = 12.;
+
 fn presence_spinner(ring: Hsla, outer: f32) -> Div {
     let spinner = icon(IconName::Loader, outer - PRESENCE_RING, theme::text_muted())
         .with_animation(
             "presence-spinner",
-            Animation::new(PRESENCE_SPIN_PERIOD).repeat(),
+            Animation::new(PRESENCE_SPIN_PERIOD)
+                .repeat()
+                .with_max_fps(PRESENCE_SPIN_FPS),
             |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
         );
     corner_badge(Corner::BottomRight, 2.)
@@ -365,6 +369,32 @@ pub fn spec_avatar(directory: &Directory, spec: &AvatarSpec, size: f32, ring: Hs
                 )
                 .into_any_element()
         }
+    }
+}
+
+/// Collects user/avatar keys from `spec` that are not yet cached in `directory`.
+pub fn collect_missing_faces(spec: &AvatarSpec, directory: &Directory, faces: &mut Vec<String>) {
+    match spec {
+        AvatarSpec::Single(face) | AvatarSpec::Bot(face) => {
+            if let Some(user_id) = face.user_id.as_deref()
+                && directory.needs_avatar(user_id)
+            {
+                faces.push(user_id.to_owned());
+            }
+        }
+        AvatarSpec::Pair(first, second) => {
+            if let Some(user_id) = first.user_id.as_deref()
+                && directory.needs_avatar(user_id)
+            {
+                faces.push(user_id.to_owned());
+            }
+            if let Some(user_id) = second.user_id.as_deref()
+                && directory.needs_avatar(user_id)
+            {
+                faces.push(user_id.to_owned());
+            }
+        }
+        AvatarSpec::Meeting | AvatarSpec::Muted => {}
     }
 }
 

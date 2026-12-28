@@ -369,7 +369,7 @@ impl CustomTonesView {
     fn remove_person(&mut self, user_id: &str, cx: &mut Context<Self>) {
         let user_id = user_id.to_owned();
         self.center.update(cx, |center, cx| {
-            center.stop_preview();
+            center.stop_preview(cx);
             center.update_custom_tones(cx, |tones| tones.remove_person(&user_id))
         });
     }
@@ -418,7 +418,7 @@ impl CustomTonesView {
                         tr("settings.custom_tones.clear"),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.center.update(cx, |center, _| center.stop_preview());
+                        this.center.update(cx, |center, cx| center.stop_preview(cx));
                         this.set_tone(&target, None, cx)
                     })),
                 )
@@ -502,7 +502,7 @@ impl CustomTonesView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(person.name.clone()),
                     )
@@ -596,7 +596,7 @@ impl CustomTonesView {
     fn remove_group(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let conversation_id = conversation_id.to_owned();
         self.center.update(cx, |center, cx| {
-            center.stop_preview();
+            center.stop_preview(cx);
             center.update_custom_tones(cx, |tones| tones.remove_group(&conversation_id))
         });
     }
@@ -611,7 +611,7 @@ impl CustomTonesView {
             .rounded(px(8.))
             .bg(theme::accent().opacity(0.18))
             .text_color(theme::accent_text())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .child(crate::format::initials(name))
     }
@@ -661,7 +661,7 @@ impl CustomTonesView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(group.name.clone()),
                     )
@@ -719,11 +719,11 @@ impl CustomTonesView {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().text_size(px(14.)).child(name))
+                            .child(div().truncate().text_size(theme::text_body()).child(name))
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(detail),
                             ),
@@ -742,7 +742,7 @@ impl CustomTonesView {
             .gap(px(6.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr("settings.custom_tones.add_group_title")),
             )
@@ -751,7 +751,7 @@ impl CustomTonesView {
             .when(empty, |panel| {
                 panel.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("settings.custom_tones.no_group_found")),
                 )
@@ -784,7 +784,7 @@ impl CustomTonesView {
                 panel.child(
                     div()
                         .px(px(ROW_INSET))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("settings.custom_tones.no_groups")),
                 )
@@ -853,12 +853,12 @@ impl CustomTonesView {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().text_size(px(14.)).child(name))
+                            .child(div().truncate().text_size(theme::text_body()).child(name))
                             .when(!detail.is_empty(), |column| {
                                 column.child(
                                     div()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(detail),
                                 )
@@ -885,7 +885,7 @@ impl CustomTonesView {
             .gap(px(6.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr("settings.custom_tones.add_title")),
             )
@@ -894,7 +894,7 @@ impl CustomTonesView {
             .when_some(status, |panel, status| {
                 panel.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(status),
                 )
@@ -926,7 +926,7 @@ impl CustomTonesView {
                 panel.child(
                     div()
                         .px(px(ROW_INSET))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("settings.custom_tones.no_people")),
                 )
@@ -978,7 +978,7 @@ impl Render for CustomTonesView {
             .child(
                 div()
                     .px(px(ROW_INSET))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(tr_with(
                         "settings.custom_tones.intro",
@@ -1010,7 +1010,7 @@ impl Render for CustomTonesView {
                 view.child(
                     div()
                         .px(px(ROW_INSET))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("settings.custom_tones.importing")),
                 )
@@ -1019,7 +1019,7 @@ impl Render for CustomTonesView {
                 view.child(
                     div()
                         .px(px(ROW_INSET))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::red())
                         .child(error),
                 )

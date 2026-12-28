@@ -9,7 +9,7 @@ use crate::appearance::{FontChoice, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette, Shade};
 use crate::views::settings_rows::{
-    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled,
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
 };
 use app_base::ui_locale::LocalePreference;
 
@@ -31,6 +31,7 @@ fn language_label(pref: LocalePreference) -> String {
 
 pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let current = active_appearance::current(cx);
+    let (bar_app, auto_collapse) = (app.clone(), app.read(cx).app_bar_auto_collapse);
     let locale_pref = active_locale::current_preference(cx);
     let mut preferences = vec![LocalePreference::Auto];
     preferences.extend(
@@ -85,6 +86,23 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             font_choices,
         ),
     );
+    let file_notice = active_appearance::file_state(cx).and_then(|state| {
+        let path = state.path?.display().to_string();
+        let keys = state.invalid_keys.join(", ");
+        let text = if state.parse_error.is_some() {
+            "settings.appearance.settings_file_unreadable"
+        } else if !keys.is_empty() {
+            "settings.appearance.settings_file_invalid"
+        } else if state.read_only {
+            "settings.appearance.settings_file_read_only"
+        } else {
+            return None;
+        };
+        Some(crate::i18n::tr_with(
+            text,
+            &[("path", &path), ("keys", &keys)],
+        ))
+    });
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -102,6 +120,16 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(caption(tr("settings.caption.regional_format")))
         .children(super::regional::rows(app, cx))
         .child(caption(tr("settings.caption.theme")))
+        .when_some(file_notice, |page, notice| {
+            page.child(
+                div()
+                    .px(px(ROW_INSET))
+                    .pb(px(8.))
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(notice),
+            )
+        })
         .child(control_row(
             tr("settings.appearance.theme"),
             theme_detail,
@@ -114,6 +142,21 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             ),
         ))
         .when(cfg!(target_os = "linux"), |page| page.child(font_row))
+        .child(caption(tr("settings.caption.app_bar")))
+        .child(
+            toggle_row(
+                "settings-app-bar-auto-collapse",
+                tr("settings.appearance.app_bar_auto_collapse"),
+                tr("settings.appearance.app_bar_auto_collapse_detail"),
+                theme::text_muted(),
+                auto_collapse,
+            )
+            .on_click(move |_, _, cx| {
+                bar_app.update(cx, |state, cx| {
+                    state.set_app_bar_auto_collapse(!auto_collapse, cx)
+                })
+            }),
+        )
 }
 
 pub(super) fn choice_group(
@@ -162,7 +205,7 @@ pub(super) fn tile(
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .line_height(px(20.))
                         .text_color(theme::text())
                         .child(label.into()),

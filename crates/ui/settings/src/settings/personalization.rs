@@ -243,7 +243,7 @@ impl PersonalizationView {
                 section.child(
                     div()
                         .px(px(ROW_INSET))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("personalization.looks.high_contrast")),
                 )
@@ -447,7 +447,7 @@ impl PersonalizationView {
                 div()
                     .px(px(ROW_INSET))
                     .pt(px(8.))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr("personalization.background.per_chat")),
             )
@@ -455,7 +455,7 @@ impl PersonalizationView {
                 div()
                     .px(px(ROW_INSET))
                     .pb(px(4.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(tr("personalization.background.per_chat_detail")),
             )

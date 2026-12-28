@@ -30,7 +30,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: dtolnay/rust-toolchain@stable
+      # The version build.yml uses.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -44,9 +47,9 @@ jobs:
       - name: Name and hash
         run: |
           mkdir -p out
-          cp target/release/teams.exe out/rusty-teams-0_10_1-personalizado-windows-amd64.exe
+          cp target/release/teams.exe out/rusty-teams-0_13_0-nightly-20261228-personalizado-windows-amd64.exe
           cd out
-          sha256sum rusty-teams-0_10_1-personalizado-windows-amd64.exe | tee SHA256.txt
+          sha256sum rusty-teams-0_13_0-nightly-20261228-personalizado-windows-amd64.exe | tee SHA256.txt
           echo "### SHA256" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat SHA256.txt >> "$GITHUB_STEP_SUMMARY"

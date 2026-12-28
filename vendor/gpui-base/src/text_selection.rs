@@ -223,6 +223,8 @@ pub struct TextSelectionRegistration {
     self_scroll: bool,
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     rendered: Option<WeakEntity<RenderedMarker>>,
+    /// The visible part of the scroll area around the participant, set when it registers.
+    scroll_viewport: Option<Bounds<Pixels>>,
 }
 
 impl TextSelectionRegistration {
@@ -238,6 +240,7 @@ impl TextSelectionRegistration {
             self_scroll: false,
             selection_edges: None,
             rendered: None,
+            scroll_viewport: None,
         }
     }
 
@@ -921,6 +924,7 @@ impl TextSelectionHandle {
         if let Some(scope) = current_text_selection_scope(window.window_handle().window_id(), cx) {
             registration.scope = scope;
         }
+        registration.scroll_viewport = window.scroll_viewport();
         let Some(state) = WindowSelectionState::existing(window, cx) else {
             return;
         };
@@ -1141,6 +1145,44 @@ impl SelectionEndpoint {
     }
 }
 
+/// The word or line a double or triple click took. While the button stays down, the drag grows
+/// the selection by whole words or lines and never gives this one up.
+#[derive(Clone)]
+struct ClickedUnit {
+    click_count: usize,
+    start: SelectionEndpoint,
+    end: SelectionEndpoint,
+    line_height: Pixels,
+}
+
+impl ClickedUnit {
+    /// Whether the unit comes after `position` in reading order.
+    fn is_after(
+        &self,
+        position: Point<Pixels>,
+        participants: &HashMap<EntityId, ParticipantRegistration>,
+    ) -> bool {
+        let (Some(start), Some(end)) = (
+            self.start.resolve(participants),
+            self.end.resolve(participants),
+        ) else {
+            return false;
+        };
+        if position.y < start.y {
+            return true;
+        }
+        if position.y >= start.y + self.line_height {
+            return false;
+        }
+        let right_to_left = start.y == end.y && end.x < start.x;
+        if right_to_left {
+            position.x > start.x
+        } else {
+            position.x < start.x
+        }
+    }
+}
+
 /// What a long press left behind: the handles and the edit menu.
 ///
 /// The presentation layer draws both and reports their bounds each frame, so
@@ -1198,6 +1240,7 @@ struct WindowSelectionState {
     anchor: Option<SelectionEndpoint>,
     cursor: Option<SelectionEndpoint>,
     pending_extension_anchor: Option<SelectionEndpoint>,
+    clicked_unit: Option<ClickedUnit>,
     is_selecting: bool,
     did_hit_text: bool,
     frame_generation: u64,
@@ -1450,6 +1493,7 @@ impl WindowSelectionState {
     /// Ends the current gesture and keeps its selection visible.
     pub fn end(&mut self, cx: &mut App) {
         self.pending_extension_anchor = None;
+        self.clicked_unit = None;
         if !self.is_selecting {
             return;
         }
@@ -1475,6 +1519,7 @@ impl WindowSelectionState {
         self.anchor = None;
         self.cursor = None;
         self.pending_extension_anchor = None;
+        self.clicked_unit = None;
         self.is_selecting = false;
         self.did_hit_text = false;
         if self.touch.reset() {
@@ -1601,6 +1646,7 @@ impl WindowSelectionState {
         self.anchor = None;
         self.cursor = None;
         self.pending_extension_anchor = None;
+        self.clicked_unit = None;
         self.is_selecting = false;
         self.did_hit_text = false;
         if self.touch.reset() {
@@ -1933,13 +1979,29 @@ impl WindowSelectionState {
         else {
             return;
         };
-        let points = points_for_multi_click(&participant.read(cx).runs, position, click_count);
-        let Some((anchor, cursor)) = points else {
+        let Some((anchor, cursor)) = self.unit_at(&participant, position, click_count, cx) else {
             return;
         };
-        let Some(registration) = self.participants.get(&participant.entity_id()) else {
-            return;
-        };
+        self.anchor = Some(anchor);
+        self.cursor = Some(cursor);
+        self.did_hit_text = true;
+        self.is_selecting = false;
+        participant.update(cx, |state, cx| state.focus(window, cx));
+        self.publish_snapshots(cx);
+        self.primary_selection_pending = true;
+    }
+
+    /// The word or line at `position`, from its first to its last character.
+    fn unit_at(
+        &self,
+        participant: &Entity<SelectableTextState>,
+        position: Point<Pixels>,
+        click_count: usize,
+        cx: &App,
+    ) -> Option<(SelectionEndpoint, SelectionEndpoint)> {
+        let (start, end) =
+            points_for_multi_click(&participant.read(cx).runs, position, click_count)?;
+        let registration = self.participants.get(&participant.entity_id())?;
         let content_key_resolver = participant.read(cx).content_key_resolver.clone();
         let to_endpoint = |point: Point<Pixels>| {
             let content_point = point
@@ -1956,13 +2018,33 @@ impl WindowSelectionState {
                     .map(|resolver| (resolver, content_point)),
             }
         };
-        self.anchor = Some(to_endpoint(anchor));
-        self.cursor = Some(to_endpoint(cursor));
-        self.did_hit_text = true;
-        self.is_selecting = false;
-        participant.update(cx, |state, cx| state.focus(window, cx));
-        self.publish_snapshots(cx);
-        self.primary_selection_pending = true;
+        Some((to_endpoint(start), to_endpoint(end)))
+    }
+
+    /// Lets a drag that begins with a double or triple click extend the selection it made.
+    fn hold_clicked_unit(&mut self, position: Point<Pixels>, click_count: usize, cx: &App) {
+        let (Some(start), Some(end)) = (self.anchor.clone(), self.cursor.clone()) else {
+            return;
+        };
+        let line_height = start
+            .participant
+            .as_ref()
+            .and_then(|participant| participant.upgrade())
+            .and_then(|participant| {
+                let runs = &participant.read(cx).runs;
+                let run = runs.iter().find(|run| run.bounds.contains(&position))?;
+                Some(run.layout.line_height())
+            });
+        let Some(line_height) = line_height else {
+            return;
+        };
+        self.clicked_unit = Some(ClickedUnit {
+            click_count,
+            start,
+            end,
+            line_height,
+        });
+        self.is_selecting = true;
     }
 
     #[cfg(test)]
@@ -2026,7 +2108,27 @@ impl WindowSelectionState {
         }
         let endpoint = self.endpoint(position, window, cx);
         self.did_hit_text |= endpoint.inside_text;
-        self.cursor = Some(endpoint);
+        if let Some(clicked) = self.clicked_unit.clone() {
+            let backwards = clicked.is_after(position, &self.participants);
+            let unit = endpoint
+                .participant
+                .as_ref()
+                .filter(|_| endpoint.inside)
+                .and_then(|participant| participant.upgrade())
+                .and_then(|participant| {
+                    self.unit_at(&participant, position, clicked.click_count, cx)
+                });
+            let (anchor, cursor) = match (backwards, unit) {
+                (true, Some((start, _))) => (clicked.end, start),
+                (true, None) => (clicked.end, endpoint),
+                (false, Some((_, end))) => (clicked.start, end),
+                (false, None) => (clicked.start, endpoint),
+            };
+            self.anchor = Some(anchor);
+            self.cursor = Some(cursor);
+        } else {
+            self.cursor = Some(endpoint);
+        }
         if window.is_none() {
             self.update_participant_auto_scroll(position, cx);
         }
@@ -2251,11 +2353,14 @@ impl WindowSelectionState {
             self.update_participant_auto_scroll(position, cx);
             return;
         }
-        // The content mask is the nearest clipping viewport established by a
-        // scrollable ancestor. It remains stable as the participant itself
-        // moves, so selection keeps scrolling the same related region even
-        // after the anchor text has moved out of view.
-        let visible_bounds = registration.hitbox.content_mask.bounds;
+        // The viewport of the scrollable ancestor remains stable as the
+        // participant itself moves, so selection keeps scrolling the same
+        // related region even after the anchor text has moved out of view.
+        // The content mask can be a box that only clips, as small as one line
+        // of text: every point in it would be at an edge.
+        let visible_bounds = registration
+            .scroll_viewport
+            .unwrap_or(registration.hitbox.content_mask.bounds);
         // Keeps the synthesized wheel event hit-testing inside the mask.
         const HIT_TEST_INSET: Pixels = px(1.);
         // A collapsed mask leaves an empty clamp range below — stop.
@@ -2885,6 +2990,8 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
                 // gets the handles and the menu like a long press does.
                 if touch {
                     state.keep_touch_selection(cx);
+                } else {
+                    state.hold_clicked_unit(event.position, event.click_count, cx);
                 }
             });
             WindowSelectionState::resolve_content_keys(&state, cx);

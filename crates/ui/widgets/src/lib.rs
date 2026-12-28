@@ -7,6 +7,7 @@ pub mod chat_background;
 pub mod i18n;
 pub mod keyboard_layout;
 pub mod main_window;
+pub mod nav_history;
 pub mod views;
 
 use app_agents_state::{activity_center, agent_api};

@@ -9,17 +9,20 @@ use super::attachments::{attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
+use super::jump_highlight::jump_tint;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    on_right_click,
+    mention_mark, on_right_click, reminder_mark, subject_heading,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
 use super::reaction_proposal_pill::reaction_pill;
 use super::scheduled_toolbar::scheduled_toolbar;
-use super::toolbar_placement::{ToolbarOverflow, placed_toolbar};
+use super::toolbar_placement::{
+    PostMessageBounds, ToolbarOverflow, placed_toolbar, record_message_bounds,
+};
 use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
@@ -37,7 +40,6 @@ const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 12.;
 const SLOTS_PER_POST: usize = 64;
 const TOOLBAR_RIGHT_INSET: f32 = 8.;
-const SUBJECT_SIZE: f32 = 14.;
 const FOOTER_AVATAR: f32 = 20.;
 const FOOTER_BUTTON_PADDING: f32 = 6.;
 const FOOTER_BUTTON_VERTICAL: f32 = 4.;
@@ -50,6 +52,8 @@ pub const POST_BODY_TAG: &str = "post-card/body";
 pub const POST_FOOTER_AVATAR_TAG: &str = "post-card/footer-avatar";
 pub const POST_IN_CHANNEL_TAG: &str = "post-in-channel";
 
+const CARD_SUBJECT_SIZE: f32 = 14.;
+
 pub type PostAction = Box<dyn Fn(&mut Window, &mut App)>;
 
 pub struct PostActions {
@@ -58,6 +62,7 @@ pub struct PostActions {
     pub open_thread: Option<PostAction>,
     pub open_reply: Option<PostAction>,
     pub reply_editor: Option<AnyElement>,
+    pub message_bounds: PostMessageBounds,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,17 +77,17 @@ fn message_index(post_index: usize, slot: usize) -> usize {
 
 fn edited_marker() -> Div {
     div()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .italic()
         .text_color(theme::text_muted())
         .child(tr("message_row.edited"))
 }
 
-fn pinned_marker() -> Div {
+pub(super) fn pinned_marker() -> Div {
     h_flex()
         .gap(px(3.))
         .items_center()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(theme::text_muted())
         .child(icon(IconName::Pin, 11., theme::text_muted()))
         .child(tr("sidebar.pinned"))
@@ -92,7 +97,7 @@ fn message_content(
     row: &MessageRow,
     index: usize,
     directory: &Directory,
-    actions: &RowActions,
+    actions: &mut RowActions,
     cx: &App,
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
@@ -133,6 +138,7 @@ fn message_content(
         actions.files.as_ref(),
         actions.open_image.as_ref(),
     ));
+    content = content.children(std::mem::take(&mut actions.voice));
     content = content.children(
         row.meeting_link
             .clone()
@@ -188,6 +194,7 @@ fn message_header(
     author: String,
     profile_user: Option<&str>,
     saved: bool,
+    reminder: Option<SharedString>,
     pinned: bool,
 ) -> Div {
     h_flex()
@@ -196,7 +203,7 @@ fn message_header(
         .child(author_name(index, author, profile_user))
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(row.time.clone()),
         )
@@ -205,9 +212,13 @@ fn message_header(
         .when(saved, |line| {
             line.child(icon(IconName::Bookmark, 12., theme::accent_text()))
         })
+        .when_some(reminder, |line, label| {
+            line.child(reminder_mark(&row.key, label, 13., theme::accent_text()))
+        })
         .when(row.delivery == Delivery::Sending, |line| {
             line.child(symbol("schedule", 13., theme::text_muted()))
         })
+        .when(row.mentions_me, |line| line.child(mention_mark()))
 }
 
 fn author_name(index: usize, author: String, profile_user: Option<&str>) -> Stateful<Div> {
@@ -215,7 +226,7 @@ fn author_name(index: usize, author: String, profile_user: Option<&str>) -> Stat
         div().id(ElementId::Name(format!("post-author-{index}").into())),
         profile_user,
     )
-    .text_size(px(13.))
+    .text_size(theme::text_label())
     .font_weight(FontWeight::SEMIBOLD)
     .text_color(theme::text())
     .child(author)
@@ -267,9 +278,10 @@ fn message_block(
             std::mem::replace(&mut actions.call, CallActions::none()),
             directory,
         )),
-        None => message_content(row, index, directory, &actions, cx),
+        None => message_content(row, index, directory, &mut actions, cx),
     };
     let saved = actions.saved;
+    let reminder = actions.reminder.clone();
     let pinned = actions.pinned && role == Role::Root;
     let RowActions {
         delivery,
@@ -277,7 +289,7 @@ fn message_block(
         hovered,
         menu,
         scheduled_menu,
-        highlighted,
+        highlight,
         translation: translation_actions,
         timeline,
         agent_run,
@@ -293,13 +305,7 @@ fn message_block(
         .subject
         .clone()
         .filter(|_| role == Role::Root)
-        .map(|subject| {
-            div()
-                .text_size(px(SUBJECT_SIZE))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::text())
-                .child(subject)
-        });
+        .map(|subject| subject_heading(subject, CARD_SUBJECT_SIZE));
     let banner = row
         .banner
         .as_ref()
@@ -338,6 +344,7 @@ fn message_block(
                         author,
                         profile_user,
                         saved,
+                        reminder.clone(),
                         pinned,
                     )),
             )
@@ -357,6 +364,7 @@ fn message_block(
                         author,
                         profile_user,
                         saved,
+                        reminder.clone(),
                         pinned,
                     ))
                     .child(details),
@@ -370,7 +378,9 @@ fn message_block(
         .when(role == Role::Reply, |block| {
             block.bg(theme::reply_surface())
         })
-        .when(highlighted, |block| block.bg(theme::accent().opacity(0.2)))
+        .when_some(highlight, |block, highlight| {
+            block.child(jump_tint(div(), highlight, cx))
+        })
         .when_some(hovered, |block, hovered| {
             block.on_hover(move |is_hovered, _, cx| hovered(*is_hovered, cx))
         })
@@ -401,7 +411,7 @@ fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> S
         .pl(px(CARD_PADDING + REPLY_AVATAR + REPLY_AVATAR_GAP))
         .pr(px(CARD_PADDING))
         .pb(px(8.))
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::accent_text())
         .when_some(open, |link, open| {
@@ -458,7 +468,7 @@ fn reply_footer(
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_soft())
                     .hover(|button| {
@@ -487,7 +497,7 @@ fn card_action(label: String, glyph: IconName, primary: bool) -> Div {
         .items_center()
         .rounded(px(6.))
         .when(primary, |action| action.bg(theme::reply_surface()))
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .child(icon(glyph, 14., color))
@@ -524,7 +534,7 @@ pub fn post_in_channel_card(
                 .children(own_avatar)
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                         .child(tr("post_card.post_in_channel")),
@@ -563,7 +573,7 @@ fn new_post_badge() -> Div {
         .items_center()
         .rounded_full()
         .bg(theme::mention_background(false))
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::accent_text())
         .child(tr("message_row.new"))
@@ -593,6 +603,7 @@ pub fn render_post(
         open_thread,
         open_reply,
         reply_editor,
+        message_bounds,
     } = actions;
     let mut card = v_flex()
         .debug_selector(|| POST_CARD_TAG.into())
@@ -600,14 +611,17 @@ pub fn render_post(
         .w_full()
         .rounded(px(CARD_RADIUS))
         .bg(theme::row_hover())
-        .child(message_block(
-            &post.root,
-            message_index(index, 0),
-            Role::Root,
-            root,
-            directory,
-            cx,
-        ));
+        .child(
+            message_block(
+                &post.root,
+                message_index(index, 0),
+                Role::Root,
+                root,
+                directory,
+                cx,
+            )
+            .child(record_message_bounds(&message_bounds, &post.root.key)),
+        );
     if let Some(label) = post.hidden_replies_label() {
         card = card.child(replies_link(label, index, open_thread));
     }
@@ -624,6 +638,8 @@ pub fn render_post(
                 directory,
                 cx,
             )
+            .relative()
+            .child(record_message_bounds(&message_bounds, &reply.key))
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }
