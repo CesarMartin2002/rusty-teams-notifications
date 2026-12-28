@@ -84,10 +84,30 @@ pub struct NewEvent {
     pub local_start: NaiveDateTime,
     pub local_end: NaiveDateTime,
     pub time_zone_name: Option<String>,
+    /// Days the mailbox-zone date is ahead of the date the user picked (-1, 0 or 1). A
+    /// meeting on weekdays keeps the user's weekdays when the zones fall on other dates.
+    pub day_shift: i64,
     pub attendees: Vec<Attendee>,
     pub repeat: Repeat,
     pub details: String,
     pub show_as: ShowAs,
+    /// Rooms to book: each gets the invitation as a resource.
+    pub rooms: Vec<Attendee>,
+    /// Typed place that is not a room of the organization.
+    pub location: Option<String>,
+}
+
+impl NewEvent {
+    /// The rooms and the typed place as one line, as Outlook shows them.
+    pub fn location_line(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .rooms
+            .iter()
+            .map(|room| room.name.as_str())
+            .chain(self.location.as_deref())
+            .collect();
+        (!names.is_empty()).then(|| names.join("; "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +133,11 @@ impl Reply {
     }
 }
 
+fn shift_weekday(day: Weekday, days: i64) -> Weekday {
+    let index = (i64::from(day.num_days_from_monday()) + days).rem_euclid(7);
+    Weekday::try_from(index as u8).unwrap_or(day)
+}
+
 fn day_name(weekday: Weekday) -> &'static str {
     match weekday {
         Weekday::Mon => "monday",
@@ -127,22 +152,70 @@ fn day_name(weekday: Weekday) -> &'static str {
 
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
     match &event.time_zone_name {
-        Some(time_zone_name) => json!({
-            "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
-            "timeZone": time_zone_name,
-        }),
-        None => json!({
+        Some(time_zone_name)
+            if event.repeat != Repeat::Never
+                || crate::ical::resolve_tzid(time_zone_name)
+                    .and_then(|zone| local.and_local_timezone(zone).single())
+                    .is_some_and(|zoned| zoned.with_timezone(&Utc) == utc) =>
+        {
+            json!({
+                "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
+                "timeZone": time_zone_name,
+            })
+        }
+        _ => json!({
             "dateTime": utc.format(GRAPH_TIME_FORMAT).to_string(),
             "timeZone": TIME_ZONE,
         }),
     }
 }
 
-fn recurrence(repeat: Repeat, start: NaiveDateTime) -> Option<Value> {
+fn attendees(event: &NewEvent) -> Value {
+    let entry = |attendee: &Attendee, kind: &str| {
+        json!({
+            "type": kind,
+            "emailAddress": {"address": attendee.address, "name": attendee.name},
+        })
+    };
+    event
+        .attendees
+        .iter()
+        .map(|attendee| entry(attendee, "required"))
+        .chain(event.rooms.iter().map(|room| entry(room, "resource")))
+        .collect()
+}
+
+/// Graph keeps `location` and `locations` in step, so only one of them is sent.
+fn set_locations(body: &mut Value, event: &NewEvent) {
+    let mut locations: Vec<Value> = event
+        .rooms
+        .iter()
+        .map(|room| json!({"displayName": room.name, "locationEmailAddress": room.address}))
+        .chain(
+            event
+                .location
+                .iter()
+                .map(|place| json!({"displayName": place})),
+        )
+        .collect();
+    match locations.len() {
+        0 => {}
+        1 => body["location"] = locations.remove(0),
+        _ => body["locations"] = Value::Array(locations),
+    }
+}
+
+fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Value> {
     let (pattern_type, days): (&str, Vec<Weekday>) = match repeat {
         Repeat::Never => return None,
         Repeat::Daily => ("daily", Vec::new()),
-        Repeat::Weekdays => ("weekly", WORK_WEEK.to_vec()),
+        Repeat::Weekdays => (
+            "weekly",
+            WORK_WEEK
+                .iter()
+                .map(|day| shift_weekday(*day, day_shift))
+                .collect(),
+        ),
         Repeat::Weekly => ("weekly", vec![start.weekday()]),
     };
     let mut pattern = json!({"type": pattern_type, "interval": 1});
@@ -164,18 +237,16 @@ pub fn new_event_body(event: &NewEvent) -> Value {
         "subject": event.subject,
         "start": graph_time(event, event.local_start, event.start),
         "end": graph_time(event, event.local_end, event.end),
-        "attendees": event.attendees.iter().map(|attendee| json!({
-            "type": "required",
-            "emailAddress": {"address": attendee.address, "name": attendee.name},
-        })).collect::<Vec<_>>(),
+        "attendees": attendees(event),
         "isOnlineMeeting": true,
         "onlineMeetingProvider": ONLINE_PROVIDER,
         "showAs": event.show_as.graph_value(),
     });
+    set_locations(&mut body, event);
     if !event.details.trim().is_empty() {
         body["body"] = json!({"contentType": "text", "content": event.details});
     }
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start) {
+    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
     }
     body
@@ -192,16 +263,16 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
         "subject": event.subject,
         "start": graph_time(event, event.local_start, event.start),
         "end": graph_time(event, event.local_end, event.end),
-        "attendees": event.attendees.iter().map(|attendee| json!({
-            "type": "required",
-            "emailAddress": {"address": attendee.address, "name": attendee.name},
-        })).collect::<Vec<_>>(),
-        "location": {"displayName": join_url},
+        "attendees": attendees(event),
         "body": {"contentType": "text", "content": details},
         "isOnlineMeeting": false,
         "showAs": event.show_as.graph_value(),
     });
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start) {
+    set_locations(&mut body, event);
+    if event.location_line().is_none() {
+        body["location"] = json!({"displayName": join_url});
+    }
+    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
     }
     body
@@ -239,6 +310,10 @@ fn event_details_url(event_id: &str) -> String {
 
 fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
+}
+
+fn forward_url(event_id: &str) -> String {
+    format!("{}/forward", event_item_url(event_id))
 }
 
 fn lookup_url(ical_uid: &str) -> String {
@@ -351,6 +426,28 @@ impl<T: CardTransport> Calendar<T> {
         Err(api_error(retried, &reply_url(&graph_id, reply)))
     }
 
+    pub async fn forward(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        recipients: &[Attendee],
+        comment: &str,
+    ) -> Result<()> {
+        let answer = self.send_forward(event_id, recipients, comment).await?;
+        if answer.is_success() {
+            return Ok(());
+        }
+        let Some(ical_uid) = ical_uid.filter(|_| answer.status == NOT_FOUND) else {
+            return Err(api_error(answer, &forward_url(event_id)));
+        };
+        let graph_id = self.graph_event_id(ical_uid).await?;
+        let retried = self.send_forward(&graph_id, recipients, comment).await?;
+        if retried.is_success() {
+            return Ok(());
+        }
+        Err(api_error(retried, &forward_url(&graph_id)))
+    }
+
     pub async fn event_details(&self, event_id: &str, ical_uid: Option<&str>) -> Result<Value> {
         let answer = self.fetch_event(event_id).await?;
         if answer.is_success() {
@@ -427,6 +524,27 @@ impl<T: CardTransport> Calendar<T> {
             json!({
                 "comment": if send_response { comment } else { "" },
                 "sendResponse": send_response,
+            }),
+        );
+        self.transport
+            .send(request, Scope::graph(CALENDARS_SCOPE))
+            .await
+    }
+
+    async fn send_forward(
+        &self,
+        event_id: &str,
+        recipients: &[Attendee],
+        comment: &str,
+    ) -> Result<session::ApiResponse> {
+        let request = Request::with_body(
+            Method::Post,
+            forward_url(event_id),
+            json!({
+                "toRecipients": recipients.iter().map(|recipient| json!({
+                    "emailAddress": {"address": recipient.address, "name": recipient.name},
+                })).collect::<Vec<_>>(),
+                "comment": comment,
             }),
         );
         self.transport
@@ -532,6 +650,7 @@ mod tests {
             local_start: local(2026, 10, 14, 11, 30),
             local_end: local(2026, 10, 14, 12, 0),
             time_zone_name: None,
+            day_shift: 0,
             attendees: vec![Attendee {
                 name: "Mara Lindqvist".into(),
                 address: "mara@example.invalid".into(),
@@ -539,6 +658,92 @@ mod tests {
             repeat,
             details: String::new(),
             show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
+        }
+    }
+
+    fn room(number: u32) -> Attendee {
+        Attendee {
+            name: format!("Room {number}"),
+            address: format!("room{number}@example.invalid"),
+        }
+    }
+
+    #[test]
+    fn a_room_is_invited_as_a_resource_and_is_the_location() {
+        let event = NewEvent {
+            rooms: vec![room(1)],
+            ..event(Repeat::Never)
+        };
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(body["attendees"][0]["type"], "required");
+            assert_eq!(
+                body["attendees"][1],
+                json!({"type": "resource", "emailAddress": {"address": "room1@example.invalid", "name": "Room 1"}})
+            );
+            assert_eq!(
+                body["location"],
+                json!({"displayName": "Room 1", "locationEmailAddress": "room1@example.invalid"})
+            );
+            assert!(body.get("locations").is_none());
+        }
+    }
+
+    #[test]
+    fn several_places_go_out_as_locations_and_a_typed_one_invites_nobody() {
+        let event = NewEvent {
+            rooms: vec![room(1), room(2)],
+            location: Some("Lobby".into()),
+            ..event(Repeat::Never)
+        };
+        let body = new_event_body(&event);
+        assert_eq!(body["attendees"].as_array().unwrap().len(), 3);
+        assert_eq!(body["locations"].as_array().unwrap().len(), 3);
+        assert_eq!(body["locations"][2], json!({"displayName": "Lobby"}));
+        assert!(body.get("location").is_none());
+        assert_eq!(
+            event.location_line().as_deref(),
+            Some("Room 1; Room 2; Lobby")
+        );
+    }
+
+    #[test]
+    fn a_one_time_meeting_keeps_its_instant_when_the_mailbox_zone_differs() {
+        let event = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), -7);
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(
+                body["start"],
+                json!({"dateTime": "2026-10-14T18:30:00", "timeZone": "UTC"})
+            );
+            assert_eq!(
+                body["end"],
+                json!({"dateTime": "2026-10-14T19:00:00", "timeZone": "UTC"})
+            );
+        }
+        let matching = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), 2);
+        assert_eq!(
+            new_event_body(&matching)["start"]["timeZone"],
+            "W. Europe Standard Time"
+        );
+    }
+
+    #[test]
+    fn a_one_time_meeting_keeps_either_instant_of_a_repeated_hour() {
+        for (offset, start_utc) in [(-4, "05:15:00"), (-5, "06:15:00")] {
+            let mut event = zoned(Repeat::Never, local(2026, 11, 1, 1, 15), offset);
+            event.time_zone_name = Some("Eastern Standard Time".into());
+            let body = new_event_body(&event);
+            assert_eq!(
+                body["start"],
+                json!({"dateTime": format!("2026-11-01T{start_utc}"), "timeZone": "UTC"})
+            );
         }
     }
 
@@ -577,6 +782,7 @@ mod tests {
         );
         assert!(body.get("recurrence").is_none());
         assert!(body.get("body").is_none());
+        assert!(body.get("location").is_none());
     }
 
     #[test]
@@ -749,6 +955,52 @@ mod tests {
         assert_eq!(
             sent[0].2,
             Some(json!({"comment": "See you there", "sendResponse": true}))
+        );
+    }
+
+    #[tokio::test]
+    async fn forward_posts_the_recipients_and_note() {
+        let calendar = Calendar::with_transport(Scripted::new(vec![(202, Value::Null)]), "emea");
+        let ada = Attendee {
+            name: "Ada Example".into(),
+            address: "ada@example.com".into(),
+        };
+        calendar
+            .forward("AAMk=", None, &[ada], "Join us")
+            .await
+            .unwrap();
+        let sent = calendar.transport.sent.lock().unwrap();
+        assert_eq!(
+            sent[0].1,
+            "https://graph.microsoft.com/v1.0/me/events/AAMk%3D/forward"
+        );
+        assert_eq!(
+            sent[0].2,
+            Some(json!({
+                "toRecipients": [{"emailAddress": {"address": "ada@example.com", "name": "Ada Example"}}],
+                "comment": "Join us",
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn forward_retries_by_ical_uid_when_the_id_is_gone() {
+        let calendar = Calendar::with_transport(
+            Scripted::new(vec![
+                (404, Value::Null),
+                (200, json!({"value": [{"id": "fresh"}]})),
+                (202, Value::Null),
+            ]),
+            "emea",
+        );
+        calendar
+            .forward("stale", Some("uid-1"), &[], "")
+            .await
+            .unwrap();
+        let sent = calendar.transport.sent.lock().unwrap();
+        assert_eq!(
+            sent[2].1,
+            "https://graph.microsoft.com/v1.0/me/events/fresh/forward"
         );
     }
 

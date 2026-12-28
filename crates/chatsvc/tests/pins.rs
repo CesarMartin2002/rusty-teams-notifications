@@ -384,6 +384,50 @@ fn sections(version: i64, custom: &[(&str, &[&str])], pinned: &[&str]) -> Value 
 }
 
 #[tokio::test]
+async fn a_412_body_missing_a_folder_falls_back_to_a_fresh_read() {
+    // Seen on write answers: a state left with only the target section, without the partial flag.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(15, &[("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    let retry = requests[3].2.as_ref().unwrap();
+    assert_eq!(retry["folderHierarchyVersion"], 20);
+    let actions: Vec<&str> = retry["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| action["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["AddItem", "RemoveItem"]);
+
+    // A conflict answer no newer than the state the write used cannot settle it either.
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (412, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(20, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
+        (200, sections(21, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests[2].0, "GET");
+    assert_eq!(
+        requests[3].2.as_ref().unwrap()["folderHierarchyVersion"],
+        20
+    );
+}
+
+#[tokio::test]
 async fn move_to_folder_adds_then_removes_from_the_current_folder_in_one_request() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &["c"]), ("t~u~B", &[])], &[])),
@@ -613,6 +657,49 @@ async fn folder_action_posts_still_take_a_full_answer_as_state() {
         .await
         .unwrap();
     assert_eq!(sent(&idle).len(), 2);
+}
+
+#[tokio::test]
+async fn folder_move_rereads_an_answer_that_lacks_other_folders() {
+    let before = || sections(10, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
+    let only_target = json!({"folderHierarchyVersion": 11, "conversationFolders": [
+        {"id": "t~u~B", "name": "t~u~B", "folderType": "UserCreated",
+         "conversationFolderItems": [{"conversationId": "c"}]}
+    ]});
+    let mock = Mock::new(vec![
+        (200, before()),
+        (200, only_target),
+        (200, sections(11, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    let state = pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    assert_eq!(sent(&mock).len(), 3);
+    let a = state.folders.iter().find(|folder| folder.id == "t~u~A");
+    let b = state.folders.iter().find(|folder| folder.id == "t~u~B");
+    assert!(a.is_some());
+    assert_eq!(b.unwrap().conversation_ids, ["c"]);
+}
+
+#[tokio::test]
+async fn folder_move_rereads_a_partial_412_body_before_the_retry() {
+    let full = |version| sections(version, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
+    let mut partial = sections(11, &[("t~u~B", &[])], &[]);
+    partial["isPartialResponse"] = json!(true);
+    let mock = Mock::new(vec![
+        (200, full(10)),
+        (412, partial),
+        (200, full(11)),
+        (200, sections(12, &[("t~u~A", &[]), ("t~u~B", &["c"])], &[])),
+    ]);
+    pins(&mock)
+        .move_to_folder("c", "t~u~B", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[2].0, "GET");
 }
 
 #[tokio::test]
